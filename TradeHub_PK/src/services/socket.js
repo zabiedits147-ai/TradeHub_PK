@@ -1,11 +1,16 @@
 import { io } from 'socket.io-client';
 
-// Socket.IO ke liye usually root URL use hota hai, /api ke bagair
-const SOCKET_URL = 'http://192.168.10.12:5000';
+const SOCKET_URL = 'http://localhost:5000';
 let socket = null;
 
 export const initSocket = (userId) => {
-  if (socket) return socket;
+  if (socket && socket.connected) {
+    socket.emit('joinRoom', userId);
+    return socket;
+  }
+  if (socket) {
+    socket.disconnect();
+  }
   socket = io(SOCKET_URL, { transports: ['websocket'] });
   socket.on('connect', () => {
     console.log('Socket connected:', socket.id);

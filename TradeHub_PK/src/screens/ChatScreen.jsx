@@ -6,9 +6,9 @@ import {
   TextInput,
   TouchableOpacity,
   StyleSheet,
-  KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
+  Keyboard,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -26,13 +26,35 @@ const ChatScreen = ({ navigation, route }) => {
   const [myId, setMyId] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
   const flatListRef = useRef(null);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      setKeyboardHeight(e.endCoordinates.height);
+      setTimeout(() => {
+        flatListRef.current?.scrollToEnd({ animated: true });
+      }, 100);
+    });
+
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+    });
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   useEffect(() => {
     const setup = async () => {
       const userDataStr = await AsyncStorage.getItem('userData');
       const userData = userDataStr ? JSON.parse(userDataStr) : null;
-      const currentUserId = userData?.id;
+      const currentUserId = userData?.id || userData?._id;
       setMyId(currentUserId);
 
       const targetUserId = otherUserId;
@@ -98,6 +120,9 @@ const ChatScreen = ({ navigation, route }) => {
     });
 
     setInputText('');
+    setTimeout(() => {
+      flatListRef.current?.scrollToEnd({ animated: true });
+    }, 100);
   };
 
   const openDeleteMenu = (item) => {
@@ -149,7 +174,7 @@ const ChatScreen = ({ navigation, route }) => {
             {item.isDeletedForEveryone && (
               <Icon name="cancel" size={12} color={isMe ? 'rgba(255,255,255,0.7)' : colors.textMuted} />
             )}
-            {'  '}{item.text}
+            {item.isDeletedForEveryone ? `  ${item.text}` : item.text}
           </Text>
           <Text style={[styles.bubbleTime, isMe && styles.bubbleTimeMe]}>
             {new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -161,7 +186,7 @@ const ChatScreen = ({ navigation, route }) => {
 
   if (loading) {
     return (
-      <SafeAreaView style={[styles.container, styles.centerContent]} edges={['top']}>
+      <SafeAreaView style={[styles.container, styles.centerContent]} edges={['top', 'bottom']}>
         <ActivityIndicator size="large" color={colors.primary} />
       </SafeAreaView>
     );
@@ -170,7 +195,7 @@ const ChatScreen = ({ navigation, route }) => {
   const isMyMessage = deleteTarget && deleteTarget.sender === myId;
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
+    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       <View style={styles.topBar}>
         <TouchableOpacity onPress={() => navigation?.goBack()} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
           <Icon name="arrow-left" size={22} color={colors.textPrimary} />
@@ -186,18 +211,15 @@ const ChatScreen = ({ navigation, route }) => {
         <Icon name="dots-vertical" size={20} color={colors.textPrimary} />
       </View>
 
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
-      >
+      <View style={[styles.chatWrapper, { paddingBottom: keyboardHeight }]}>
         <FlatList
           ref={flatListRef}
           data={messages}
-          keyExtractor={item => item._id}
+          keyExtractor={(item) => item._id}
           renderItem={renderMessage}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
           onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: true })}
         />
 
@@ -219,7 +241,7 @@ const ChatScreen = ({ navigation, route }) => {
             <Icon name="send" size={18} color={colors.textInverse} />
           </TouchableOpacity>
         </View>
-      </KeyboardAvoidingView>
+      </View>
 
       {deleteTarget && (
         <TouchableOpacity style={styles.sheetOverlay} activeOpacity={1} onPress={closeDeleteMenu}>
@@ -284,6 +306,7 @@ const ChatScreen = ({ navigation, route }) => {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bgScreen },
   centerContent: { alignItems: 'center', justifyContent: 'center' },
+  chatWrapper: { flex: 1 },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -326,7 +349,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-end',
     paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
+    paddingVertical: spacing.sm + 2,
     borderTopWidth: 1,
     borderTopColor: colors.borderLight,
     backgroundColor: colors.bgCard,
@@ -427,4 +450,3 @@ const styles = StyleSheet.create({
 });
 
 export default ChatScreen;
-

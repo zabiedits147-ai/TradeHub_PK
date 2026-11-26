@@ -5,6 +5,8 @@ ios/Pods/
 *.apk
 .env
 venv/
+.venv/
 __pycache__/
 *.pyc
 .expo/
+ai-service/train.csv
