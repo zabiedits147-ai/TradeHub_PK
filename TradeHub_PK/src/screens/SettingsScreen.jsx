@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -6,6 +6,7 @@ import {
   StyleSheet,
   ScrollView,
   Switch,
+  Alert,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -17,14 +18,16 @@ const SettingsScreen = ({ navigation }) => {
   const [notificationsEnabled, setNotificationsEnabled] = useState(true);
   const [shopName, setShopName] = useState('Trader');
   const [mobileNumber, setMobileNumber] = useState('');
+  const [isVerified, setIsVerified] = useState(false);
 
-useFocusEffect(
-    React.useCallback(() => {
+  useFocusEffect(
+    useCallback(() => {
       const loadUser = async () => {
         const userDataStr = await AsyncStorage.getItem('userData');
         const userData = userDataStr ? JSON.parse(userDataStr) : null;
         setShopName(userData?.shopName || 'Trader');
         setMobileNumber(userData?.mobileNumber || '');
+        setIsVerified(Boolean(userData?.isVerified));
 
         const savedNotifPref = await AsyncStorage.getItem('notificationsEnabled');
         if (savedNotifPref !== null) {
@@ -34,7 +37,8 @@ useFocusEffect(
       loadUser();
     }, [])
   );
-const handleToggleNotifications = async (value) => {
+
+  const handleToggleNotifications = async (value) => {
     setNotificationsEnabled(value);
     try {
       await AsyncStorage.setItem('notificationsEnabled', value ? 'true' : 'false');
@@ -75,6 +79,8 @@ const handleToggleNotifications = async (value) => {
       color: '#7C3AED',
       bg: '#F5F0FE',
       value: 'English',
+      onPress: () =>
+        Alert.alert('App Language', 'TradeHub PK currently runs in English (Urdu localization planned for v2.0).'),
     },
     {
       id: '2',
@@ -82,6 +88,11 @@ const handleToggleNotifications = async (value) => {
       icon: 'help-circle-outline',
       color: '#0891B2',
       bg: '#ECFAFC',
+      onPress: () =>
+        Alert.alert(
+          'TradeHub PK Merchant Support',
+          'Need help with Escrow, KYC verification, or bulk orders?\n\nEmail: support@tradehub.pk\nHelpline: 051-111-872-334'
+        ),
     },
     {
       id: '3',
@@ -89,32 +100,55 @@ const handleToggleNotifications = async (value) => {
       icon: 'information-outline',
       color: colors.textSecondary,
       bg: colors.divider,
+      onPress: () =>
+        Alert.alert(
+          'About TradeHub PK v1.0.0',
+          'B2B Wholesale Marketplace & Digital Khata platform featuring OpenCV Visual Search, Prophet Demand Forecasting, and SHA-256 Escrow Protection.'
+        ),
     },
   ];
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.headerRow}>
-        <Text style={styles.headerTitle}>Settings</Text>
-        <Text style={styles.headerSubtitle}>
-          Manage your account & preferences
-        </Text>
+        <View style={styles.headerTop}>
+          {navigation?.canGoBack() && (
+            <TouchableOpacity
+              onPress={() => navigation.goBack()}
+              style={styles.backBtn}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            >
+              <Icon name="arrow-left" size={22} color={colors.textPrimary} />
+            </TouchableOpacity>
+          )}
+          <View>
+            <Text style={styles.headerTitle}>Settings</Text>
+            <Text style={styles.headerSubtitle}>Manage your account & preferences</Text>
+          </View>
+        </View>
       </View>
 
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.content}
-      >
-        <TouchableOpacity style={styles.profileCard} activeOpacity={0.85}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
+        <TouchableOpacity
+          style={styles.profileCard}
+          activeOpacity={0.85}
+          onPress={() => navigation?.navigate('EditProfile')}
+        >
           <View style={styles.avatarCircle}>
             <Icon name="account" size={28} color={colors.textInverse} />
           </View>
-         <View style={styles.profileInfo}>
+          <View style={styles.profileInfo}>
             <Text style={styles.profileName}>{shopName}</Text>
             <View style={styles.profileBadgeRow}>
-              <View style={styles.proBadge}>
-                <Icon name="shield-check" size={11} color={colors.primary} />
-                <Text style={styles.proBadgeText}>Verified</Text>
+              <View style={[styles.proBadge, !isVerified && styles.unverifiedBadge]}>
+                <Icon
+                  name={isVerified ? 'shield-check' : 'shield-alert-outline'}
+                  size={11}
+                  color={isVerified ? colors.primary : colors.accentOrange}
+                />
+                <Text style={[styles.proBadgeText, !isVerified && styles.unverifiedBadgeText]}>
+                  {isVerified ? 'Verified' : 'Unverified'}
+                </Text>
               </View>
               <Text style={styles.profileSub}>{mobileNumber}</Text>
             </View>
@@ -129,16 +163,12 @@ const handleToggleNotifications = async (value) => {
           {accountItems.map((item, index) => (
             <TouchableOpacity
               key={item.id}
-              style={[
-                styles.row,
-                index !== accountItems.length - 1 && styles.rowBorder,
-              ]}
+              style={[styles.row, index !== accountItems.length - 1 && styles.rowBorder]}
               activeOpacity={0.6}
               onPress={() => {
                 if (item.id === '1') navigation?.navigate('EditProfile');
                 if (item.id === '2') navigation?.navigate('ChangeNumber');
-                if (item.id === '3')
-                  navigation?.navigate('VerifyBusinessUpdate');
+                if (item.id === '3') navigation?.navigate('VerifyBusinessUpdate');
               }}
             >
               <View style={[styles.rowIconWrap, { backgroundColor: item.bg }]}>
@@ -153,12 +183,7 @@ const handleToggleNotifications = async (value) => {
         <Text style={styles.sectionLabel}>PREFERENCES</Text>
         <View style={styles.sectionCard}>
           <View style={[styles.row, styles.rowBorder]}>
-            <View
-              style={[
-                styles.rowIconWrap,
-                { backgroundColor: colors.accentOrangeLight },
-              ]}
-            >
+            <View style={[styles.rowIconWrap, { backgroundColor: colors.accentOrangeLight }]}>
               <Icon name="bell-outline" size={18} color={colors.accentOrange} />
             </View>
             <Text style={styles.rowText}>Notifications</Text>
@@ -172,11 +197,9 @@ const handleToggleNotifications = async (value) => {
           {preferenceItems.map((item, index) => (
             <TouchableOpacity
               key={item.id}
-              style={[
-                styles.row,
-                index !== preferenceItems.length - 1 && styles.rowBorder,
-              ]}
+              style={[styles.row, index !== preferenceItems.length - 1 && styles.rowBorder]}
               activeOpacity={0.6}
+              onPress={item.onPress}
             >
               <View style={[styles.rowIconWrap, { backgroundColor: item.bg }]}>
                 <Icon name={item.icon} size={18} color={item.color} />
@@ -210,12 +233,10 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: colors.borderLight,
   },
+  headerTop: { flexDirection: 'row', alignItems: 'center' },
+  backBtn: { marginRight: spacing.md },
   headerTitle: { fontSize: 20, fontWeight: '700', color: colors.textPrimary },
-  headerSubtitle: {
-    ...typography.caption,
-    color: colors.textMuted,
-    marginTop: 3,
-  },
+  headerSubtitle: { ...typography.caption, color: colors.textMuted, marginTop: 3 },
   content: { padding: spacing.lg, paddingBottom: spacing.xxxl },
   profileCard: {
     flexDirection: 'row',
@@ -236,11 +257,7 @@ const styles = StyleSheet.create({
   },
   profileInfo: { flex: 1, marginLeft: spacing.md + 2 },
   profileName: { ...typography.h4, fontSize: 16, color: colors.textPrimary },
-  profileBadgeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: spacing.xs + 2,
-  },
+  profileBadgeRow: { flexDirection: 'row', alignItems: 'center', marginTop: spacing.xs + 2 },
   proBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -250,12 +267,9 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     marginRight: spacing.sm,
   },
-  proBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: colors.primary,
-    marginLeft: 3,
-  },
+  unverifiedBadge: { backgroundColor: colors.accentOrangeLight },
+  proBadgeText: { fontSize: 10, fontWeight: '700', color: colors.primary, marginLeft: 3 },
+  unverifiedBadgeText: { color: colors.accentOrange },
   profileSub: { ...typography.caption, color: colors.textSecondary },
   chevronWrap: {
     width: 30,
@@ -293,20 +307,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  rowText: {
-    flex: 1,
-    fontSize: 13.5,
-    fontWeight: '600',
-    color: colors.textPrimary,
-    marginLeft: spacing.md,
-  },
+  rowText: { flex: 1, fontSize: 13.5, fontWeight: '600', color: colors.textPrimary, marginLeft: spacing.md },
   rowValue: { fontSize: 12, color: colors.textMuted, fontWeight: '500' },
-  footerWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: spacing.xl,
-  },
+  footerWrap: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: spacing.xl },
   versionText: { fontSize: 11, color: colors.border, marginLeft: 5 },
 });
 

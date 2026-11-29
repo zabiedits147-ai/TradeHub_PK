@@ -68,7 +68,7 @@ exports.joinPool = async (req, res) => {
     }
 
     const pool = await Pool.findById(req.params.id);
-    if (!pool) {Q
+    if (!pool) {
       return res.status(404).json({ message: 'Pool not found' });
     }
 
@@ -90,7 +90,6 @@ exports.joinPool = async (req, res) => {
 
     await pool.save();
 
-    // Notify all participants in real-time when pool completes
     if (pool.status === 'completed') {
       const io = req.app.get('io');
       pool.participants.forEach((p) => {

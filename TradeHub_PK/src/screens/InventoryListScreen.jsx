@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -9,6 +9,7 @@ import {
   RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { colors, spacing, radius, typography, shadow } from '../utils/theme';
 import { getInventory } from '../services/inventoryService';
@@ -18,7 +19,7 @@ const InventoryListScreen = ({ navigation }) => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const fetchItems = async () => {
+  const fetchItems = useCallback(async () => {
     try {
       const data = await getInventory();
       setItems(data);
@@ -28,16 +29,18 @@ const InventoryListScreen = ({ navigation }) => {
       setLoading(false);
       setRefreshing(false);
     }
-  };
-
-  useEffect(() => {
-    fetchItems();
   }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchItems();
+    }, [fetchItems])
+  );
 
   const onRefresh = useCallback(() => {
     setRefreshing(true);
     fetchItems();
-  }, []);
+  }, [fetchItems]);
 
   const renderItem = ({ item }) => {
     const isLow = item.quantity <= item.lowStockThreshold;

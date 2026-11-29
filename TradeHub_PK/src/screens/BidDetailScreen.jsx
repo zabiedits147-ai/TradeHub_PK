@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -10,6 +10,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { colors, spacing, radius, typography, shadow } from '../utils/theme';
@@ -23,14 +24,13 @@ const BidDetailScreen = ({ navigation, route }) => {
   const [history, setHistory] = useState([]);
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [myId, setMyId] = useState(null);
+  const [isSeller, setIsSeller] = useState(false);
   const [respondingId, setRespondingId] = useState(null);
   const [counterInputs, setCounterInputs] = useState({});
   const [escrows, setEscrows] = useState({});
   const [releasingId, setReleasingId] = useState(null);
 
-  const isSeller = myId && product.seller && (product.seller._id === myId || product.seller === myId);
-
-  const fetchHistory = async () => {
+  const fetchHistory = useCallback(async () => {
     try {
       const bids = await getBidsForProduct(product._id);
       setHistory(bids);
@@ -42,7 +42,7 @@ const BidDetailScreen = ({ navigation, route }) => {
           const escrow = await getEscrowByBid(bid._id);
           escrowResults[bid._id] = escrow;
         } catch (err) {
-          // no escrow found, skip
+          // No escrow found, skip
         }
       }
       setEscrows(escrowResults);
@@ -51,21 +51,48 @@ const BidDetailScreen = ({ navigation, route }) => {
     } finally {
       setLoadingHistory(false);
     }
-  };
+  }, [product._id]);
 
-  useEffect(() => {
-    const init = async () => {
-      const userDataStr = await AsyncStorage.getItem('userData');
-      const userData = userDataStr ? JSON.parse(userDataStr) : null;
-      setMyId(userData?.id);
-      fetchHistory();
-    };
-    init();
-  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      const loadContext = async () => {
+        const userDataStr = await AsyncStorage.getItem('userData');
+        const activeView = await AsyncStorage.getItem('activeView');
+        const userData = userDataStr ? JSON.parse(userDataStr) : null;
+        const resolvedId = userData?._id || userData?.id || null;
+
+        if (!active) return;
+        setMyId(resolvedId);
+
+        const ownsProduct =
+          resolvedId &&
+          product.seller &&
+          (product.seller._id === resolvedId || product.seller === resolvedId);
+
+        if (activeView === 'seller') {
+          setIsSeller(true);
+        } else if (activeView === 'buyer') {
+          setIsSeller(false);
+        } else if (userData?.role === 'wholesaler' || ownsProduct) {
+          setIsSeller(true);
+        } else {
+          setIsSeller(false);
+        }
+
+        fetchHistory();
+      };
+
+      loadContext();
+      return () => {
+        active = false;
+      };
+    }, [fetchHistory, product.seller])
+  );
 
   const handleSubmitOffer = async () => {
-    if (!offerAmount) {
-      alert('Please enter your offer amount.');
+    if (!offerAmount || Number(offerAmount) <= 0) {
+      alert('Please enter a valid offer amount.');
       return;
     }
 
@@ -87,12 +114,23 @@ const BidDetailScreen = ({ navigation, route }) => {
     setRespondingId(bidId);
     try {
       const counterAmount = action === 'countered' ? Number(counterInputs[bidId]) : undefined;
-      if (action === 'countered' && !counterAmount) {
-        alert('Please enter a counter offer amount.');
+      if (action === 'countered' && (!counterAmount || counterAmount <= 0)) {
+        alert('Please enter a valid counter offer amount.');
         setRespondingId(null);
         return;
       }
+
       await respondToBid(bidId, action, counterAmount);
+
+      if (action === 'accepted') {
+        alert('Bid accepted! Funds are now locked in Escrow.');
+      } else if (action === 'countered') {
+        alert(`Counter offer of Rs. ${counterAmount.toLocaleString()} sent!`);
+        setCounterInputs((prev) => ({ ...prev, [bidId]: '' }));
+      } else if (action === 'rejected') {
+        alert('Offer rejected.');
+      }
+
       fetchHistory();
     } catch (error) {
       const message = error.response?.data?.message || 'Failed to respond to bid.';
@@ -151,7 +189,7 @@ const BidDetailScreen = ({ navigation, route }) => {
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Bid Details</Text>
         <View style={styles.avatarCircle}>
-          <Icon name="account" size={17} color={colors.textInverse} />
+          <Icon name={isSeller ? 'storefront' : 'account'} size={17} color={colors.textInverse} />
         </View>
       </View>
 
@@ -179,11 +217,13 @@ const BidDetailScreen = ({ navigation, route }) => {
               <View style={styles.sellerNoteIconWrap}>
                 <Icon name="store-check-outline" size={18} color={colors.primary} />
               </View>
-              <Text style={styles.sellerNoteText}>This is your listing. Respond to offers below.</Text>
+              <Text style={styles.sellerNoteText}>
+                Seller Workspace: Accept, reject, or counter buyer offers below.
+              </Text>
             </View>
           ) : (
             <View style={styles.offerCard}>
-              <Text style={styles.label}>Enter your Offer</Text>
+              <Text style={styles.label}>Enter your Custom Offer</Text>
               <View style={styles.inputWrap}>
                 <Text style={styles.rsPrefix}>Rs.</Text>
                 <TextInput
@@ -197,7 +237,12 @@ const BidDetailScreen = ({ navigation, route }) => {
                 />
               </View>
 
-              <TouchableOpacity style={styles.submitBtn} onPress={handleSubmitOffer} activeOpacity={0.85} disabled={submitting}>
+              <TouchableOpacity
+                style={styles.submitBtn}
+                onPress={handleSubmitOffer}
+                activeOpacity={0.85}
+                disabled={submitting}
+              >
                 {submitting ? (
                   <ActivityIndicator color={colors.textInverse} />
                 ) : (
@@ -234,16 +279,35 @@ const BidDetailScreen = ({ navigation, route }) => {
                     <Icon name={statusIcon(bid.status)} size={17} color={statusColor(bid.status)} />
                   </View>
                   <View style={{ flex: 1, marginLeft: spacing.md }}>
-                    <Text style={styles.historyLabel}>{bid.buyer?.shopName || bid.buyer?.mobileNumber}</Text>
+                    <Text style={styles.historyLabel}>
+                      {bid.buyer?.shopName || bid.buyer?.mobileNumber || 'Retail Buyer'}
+                    </Text>
                     <View style={[styles.statusPill, { backgroundColor: statusBg(bid.status) }]}>
-                      <Text style={[styles.historyStatus, { color: statusColor(bid.status) }]}>{bid.status}</Text>
+                      <Text style={[styles.historyStatus, { color: statusColor(bid.status) }]}>
+                        {bid.status}
+                      </Text>
                     </View>
                   </View>
                   <Text style={styles.historyAmount}>Rs. {bid.offerAmount?.toLocaleString()}</Text>
                 </View>
 
                 {bid.status === 'countered' && bid.counterAmount && (
-                  <Text style={styles.counterNote}>Your counter: Rs. {bid.counterAmount.toLocaleString()}</Text>
+                  <View style={styles.counterBox}>
+                    <Text style={styles.counterNote}>
+                      {isSeller
+                        ? `Your counter offer: Rs. ${bid.counterAmount.toLocaleString()}`
+                        : `Seller counter offer: Rs. ${bid.counterAmount.toLocaleString()}`}
+                    </Text>
+                    {!isSeller && myId && (
+                      <TouchableOpacity
+                        style={styles.acceptCounterBtn}
+                        onPress={() => handleRespond(bid._id, 'accepted')}
+                        disabled={respondingId === bid._id}
+                      >
+                        <Text style={styles.acceptCounterText}>Accept Counter Offer</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
                 )}
 
                 {bid.status === 'accepted' && escrows[bid._id] && (
@@ -277,48 +341,48 @@ const BidDetailScreen = ({ navigation, route }) => {
                 )}
 
                 {isSeller && bid.status === 'pending' && (
-                  <View style={styles.actionRow}>
-                    <TouchableOpacity
-                      style={[styles.actionBtn, styles.acceptBtn]}
-                      onPress={() => handleRespond(bid._id, 'accepted')}
-                      disabled={respondingId === bid._id}
-                    >
-                      <Icon name="check" size={14} color={colors.primary} />
-                      <Text style={styles.acceptText}>Accept</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.actionBtn, styles.rejectBtn]}
-                      onPress={() => handleRespond(bid._id, 'rejected')}
-                      disabled={respondingId === bid._id}
-                    >
-                      <Icon name="close" size={14} color="#DC2626" />
-                      <Text style={styles.rejectText}>Reject</Text>
-                    </TouchableOpacity>
-                  </View>
-                )}
+                  <>
+                    <View style={styles.actionRow}>
+                      <TouchableOpacity
+                        style={[styles.actionBtn, styles.acceptBtn]}
+                        onPress={() => handleRespond(bid._id, 'accepted')}
+                        disabled={respondingId === bid._id}
+                      >
+                        <Icon name="check" size={15} color={colors.primary} />
+                        <Text style={styles.acceptText}>Accept Bid</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.actionBtn, styles.rejectBtn]}
+                        onPress={() => handleRespond(bid._id, 'rejected')}
+                        disabled={respondingId === bid._id}
+                      >
+                        <Icon name="close" size={15} color="#DC2626" />
+                        <Text style={styles.rejectText}>Reject</Text>
+                      </TouchableOpacity>
+                    </View>
 
-                {isSeller && bid.status === 'pending' && (
-                  <View style={styles.counterRow}>
-                    <TextInput
-                      style={styles.counterInput}
-                      placeholder="Counter amount"
-                      placeholderTextColor={colors.textMuted}
-                      keyboardType="numeric"
-                      value={counterInputs[bid._id] || ''}
-                      onChangeText={(text) => setCounterInputs((prev) => ({ ...prev, [bid._id]: text }))}
-                    />
-                    <TouchableOpacity
-                      style={styles.counterBtnSmall}
-                      onPress={() => handleRespond(bid._id, 'countered')}
-                      disabled={respondingId === bid._id}
-                    >
-                      {respondingId === bid._id ? (
-                        <ActivityIndicator size="small" color={colors.textInverse} />
-                      ) : (
-                        <Text style={styles.counterBtnSmallText}>Send</Text>
-                      )}
-                    </TouchableOpacity>
-                  </View>
+                    <View style={styles.counterRow}>
+                      <TextInput
+                        style={styles.counterInput}
+                        placeholder="Enter counter price (Rs.)"
+                        placeholderTextColor={colors.textMuted}
+                        keyboardType="numeric"
+                        value={counterInputs[bid._id] || ''}
+                        onChangeText={(text) => setCounterInputs((prev) => ({ ...prev, [bid._id]: text }))}
+                      />
+                      <TouchableOpacity
+                        style={styles.counterBtnSmall}
+                        onPress={() => handleRespond(bid._id, 'countered')}
+                        disabled={respondingId === bid._id}
+                      >
+                        {respondingId === bid._id ? (
+                          <ActivityIndicator size="small" color={colors.textInverse} />
+                        ) : (
+                          <Text style={styles.counterBtnSmallText}>Counter</Text>
+                        )}
+                      </TouchableOpacity>
+                    </View>
+                  </>
                 )}
               </View>
             ))
@@ -479,13 +543,23 @@ const styles = StyleSheet.create({
   },
   historyStatus: { fontSize: 10.5, textTransform: 'capitalize', fontWeight: '700' },
   historyAmount: { ...typography.captionBold, color: colors.textPrimary, fontSize: 14 },
-  counterNote: { ...typography.small, color: colors.accentOrange, marginTop: spacing.sm, marginLeft: 46, fontWeight: '600' },
-  actionRow: { flexDirection: 'row', marginTop: spacing.sm + 2, marginLeft: 46 },
+  counterBox: { marginTop: spacing.sm, marginLeft: 46 },
+  counterNote: { ...typography.small, color: colors.accentOrange, fontWeight: '600' },
+  acceptCounterBtn: {
+    alignSelf: 'flex-start',
+    backgroundColor: colors.primaryLight,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+    borderRadius: radius.md,
+    marginTop: 6,
+  },
+  acceptCounterText: { color: colors.primary, fontSize: 12, fontWeight: '700' },
+  actionRow: { flexDirection: 'row', marginTop: spacing.sm + 4, marginLeft: 46 },
   actionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs + 3,
+    paddingVertical: spacing.xs + 4,
     borderRadius: radius.md,
     marginRight: spacing.sm,
   },

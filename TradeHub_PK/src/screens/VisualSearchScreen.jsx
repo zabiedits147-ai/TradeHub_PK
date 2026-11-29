@@ -51,18 +51,25 @@ const VisualSearchScreen = ({ navigation }) => {
     }
   };
 
+  const openMatchedProduct = (product) => {
+    navigation.navigate('Bidding', {
+      screen: 'BidDetail',
+      params: { product },
+    });
+  };
+
   const renderResult = ({ item }) => {
     if (!item.product) return null;
     const matchPercent = Math.max(0, Math.round(item.similarity * 100));
     return (
       <TouchableOpacity
         style={styles.resultCard}
-onPress={() => navigation.getParent()?.navigate('Bidding', { screen: 'BidDetail', params: { product: item.product } })}
+        onPress={() => openMatchedProduct(item.product)}
         activeOpacity={0.85}
       >
         <Image source={{ uri: item.product.imageUrl }} style={styles.resultImage} />
         <View style={styles.resultInfo}>
-          <Text style={styles.resultTitle}>{item.product.title}</Text>
+          <Text style={styles.resultTitle} numberOfLines={2}>{item.product.title}</Text>
           <Text style={styles.resultPrice}>Rs. {item.product.originalPrice?.toLocaleString()}</Text>
         </View>
         <View style={styles.matchBadge}>
@@ -75,9 +82,13 @@ onPress={() => navigation.getParent()?.navigate('Bidding', { screen: 'BidDetail'
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.topBar}>
-        <TouchableOpacity onPress={() => navigation?.goBack()} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-          <Icon name="arrow-left" size={22} color={colors.textPrimary} />
-        </TouchableOpacity>
+        {navigation.canGoBack() ? (
+          <TouchableOpacity onPress={() => navigation.goBack()} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+            <Icon name="arrow-left" size={22} color={colors.textPrimary} />
+          </TouchableOpacity>
+        ) : (
+          <View style={{ width: 22 }} />
+        )}
         <Text style={styles.headerTitle}>AI Visual Search</Text>
         <View style={{ width: 22 }} />
       </View>

@@ -13,7 +13,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { verifyOTP, sendOTP } from '../services/authService';
 
 const VerifyOTPScreen = ({ navigation, route }) => {
-  const { mobileNumber } = route.params;
+  const { mobileNumber, role = 'retailer', shopName = '', shopAddress = '' } = route.params;
   const [otp, setOtp] = useState('');
   const [loading, setLoading] = useState(false);
   const [resending, setResending] = useState(false);
@@ -28,18 +28,26 @@ const VerifyOTPScreen = ({ navigation, route }) => {
     try {
       const data = await verifyOTP(mobileNumber, otp);
 
-      // Save token + number so fingerprint login works next time
       if (data.token) {
+        const userPayload = {
+          ...data.user,
+          role: data.user?.role || role,
+          shopName: data.user?.shopName || shopName,
+          shopAddress: data.user?.shopAddress || shopAddress,
+        };
+
         await AsyncStorage.setItem('authToken', data.token);
         await AsyncStorage.setItem('savedMobileNumber', mobileNumber);
         await AsyncStorage.setItem('biometricEnabled', 'true');
+        await AsyncStorage.setItem('userData', JSON.stringify(userPayload));
+        await AsyncStorage.setItem('user', JSON.stringify(userPayload));
+        await AsyncStorage.setItem('userRole', userPayload.role);
       }
 
-      if (data.user?.isVerified) {
-        navigation?.replace('MainApp');
-      } else {
-        navigation?.replace('VerifyBusiness');
-      }
+      navigation?.reset({
+        index: 0,
+        routes: [{ name: 'MainApp' }],
+      });
     } catch (error) {
       const message = error.response?.data?.message || 'Invalid OTP. Please try again.';
       alert(message);
@@ -51,7 +59,7 @@ const VerifyOTPScreen = ({ navigation, route }) => {
   const handleResend = async () => {
     setResending(true);
     try {
-      await sendOTP(mobileNumber);
+      await sendOTP(mobileNumber, { role, shopName, shopAddress });
       alert('OTP resent successfully.');
     } catch (error) {
       alert('Failed to resend OTP.');

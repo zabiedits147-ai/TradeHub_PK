@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -9,42 +9,65 @@ import {
   RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect, CommonActions } from '@react-navigation/native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { colors, spacing, radius, typography, shadow } from '../utils/theme';
 import { getConversationsList } from '../services/chatService';
 import { getAllUsers } from '../services/userService';
 
 const ChatListScreen = ({ navigation }) => {
+  const [isGuest, setIsGuest] = useState(false);
   const [conversations, setConversations] = useState([]);
   const [allUsers, setAllUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [showContacts, setShowContacts] = useState(false);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
+      const token = await AsyncStorage.getItem('authToken');
+      if (!token) {
+        setIsGuest(true);
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
+
+      setIsGuest(false);
       const [convos, users] = await Promise.all([getConversationsList(), getAllUsers()]);
-      setConversations(convos);
-      setAllUsers(users);
+      setConversations(convos || []);
+      setAllUsers(users || []);
     } catch (error) {
       console.log('Error fetching chat data:', error.message);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  };
-
-  useEffect(() => {
-    fetchData();
   }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchData();
+    }, [fetchData])
+  );
 
   const onRefresh = useCallback(() => {
     setRefreshing(true);
     fetchData();
-  }, []);
+  }, [fetchData]);
 
   const openChat = (userId, name) => {
     navigation.navigate('ChatConversation', { otherUserId: userId, name });
+  };
+
+  const goToLogin = () => {
+    navigation.dispatch(
+      CommonActions.reset({
+        index: 0,
+        routes: [{ name: 'OTPLogin' }],
+      })
+    );
   };
 
   const renderConversation = ({ item }) => (
@@ -58,7 +81,9 @@ const ChatListScreen = ({ navigation }) => {
       </View>
       <View style={styles.rowInfo}>
         <Text style={styles.rowName}>{item.shopName || item.mobileNumber}</Text>
-        <Text style={styles.rowLastMsg} numberOfLines={1}>{item.lastMessage}</Text>
+        <Text style={styles.rowLastMsg} numberOfLines={1}>
+          {item.lastMessage}
+        </Text>
       </View>
       <Text style={styles.rowTime}>
         {new Date(item.lastMessageTime).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}
@@ -77,7 +102,7 @@ const ChatListScreen = ({ navigation }) => {
       </View>
       <View style={styles.rowInfo}>
         <Text style={styles.rowName}>{item.shopName || item.mobileNumber}</Text>
-        <Text style={styles.rowLastMsg}>{item.isVerified ? 'Verified Business' : 'Not Verified'}</Text>
+        <Text style={styles.rowLastMsg}>{item.isVerified ? 'Verified Business' : 'Registered Merchant'}</Text>
       </View>
       <Icon name="message-plus-outline" size={20} color={colors.primary} />
     </TouchableOpacity>
@@ -91,11 +116,36 @@ const ChatListScreen = ({ navigation }) => {
     );
   }
 
+  if (isGuest) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <View style={styles.topBar}>
+          <Text style={styles.headerTitle}>Chats</Text>
+        </View>
+        <View style={styles.guestState}>
+          <View style={styles.guestIconWrap}>
+            <Icon name="chat-processing-outline" size={34} color={colors.primary} />
+          </View>
+          <Text style={styles.guestTitle}>Login to Message Merchants</Text>
+          <Text style={styles.guestSub}>
+            Sign in with your mobile number to negotiate bulk orders and delivery details in real time.
+          </Text>
+          <TouchableOpacity style={styles.loginBtn} onPress={goToLogin}>
+            <Text style={styles.loginBtnText}>Login / Create Account</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.topBar}>
         <Text style={styles.headerTitle}>Chats</Text>
-        <TouchableOpacity onPress={() => setShowContacts(!showContacts)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+        <TouchableOpacity
+          onPress={() => setShowContacts(!showContacts)}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+        >
           <Icon name={showContacts ? 'message-outline' : 'account-plus-outline'} size={22} color={colors.primary} />
         </TouchableOpacity>
       </View>
@@ -103,7 +153,7 @@ const ChatListScreen = ({ navigation }) => {
       {showContacts ? (
         <FlatList
           data={allUsers}
-          keyExtractor={item => item._id}
+          keyExtractor={(item) => item._id}
           renderItem={renderContact}
           contentContainerStyle={styles.listContent}
           ListHeaderComponent={<Text style={styles.sectionLabel}>ALL USERS — TAP TO START CHAT</Text>}
@@ -112,7 +162,7 @@ const ChatListScreen = ({ navigation }) => {
       ) : (
         <FlatList
           data={conversations}
-          keyExtractor={item => item.contactId}
+          keyExtractor={(item) => item.contactId}
           renderItem={renderConversation}
           contentContainerStyle={styles.listContent}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primary]} />}
@@ -177,6 +227,26 @@ const styles = StyleSheet.create({
   emptyState: { alignItems: 'center', justifyContent: 'center', marginTop: 60 },
   emptyText: { ...typography.caption, color: colors.textMuted, marginTop: spacing.sm },
   emptyLink: { ...typography.captionBold, color: colors.primary, marginTop: spacing.md },
+  guestState: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xxl },
+  guestIconWrap: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: colors.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.lg,
+  },
+  guestTitle: { ...typography.h4, color: colors.textPrimary, textAlign: 'center' },
+  guestSub: { ...typography.caption, color: colors.textSecondary, textAlign: 'center', marginTop: spacing.sm, lineHeight: 20 },
+  loginBtn: {
+    backgroundColor: colors.primary,
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.md,
+    borderRadius: radius.lg,
+    marginTop: spacing.xl,
+  },
+  loginBtnText: { color: colors.textInverse, fontWeight: '700', fontSize: 14 },
 });
 
 export default ChatListScreen;

@@ -8,24 +8,25 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { colors, spacing, radius, typography, shadow } from '../utils/theme';
 import { requestNumberChange, confirmNumberChange } from '../services/authService';
 
 const ChangeNumberScreen = ({ navigation }) => {
-  const [step, setStep] = useState(1); // 1 = enter new number, 2 = verify OTP
+  const [step, setStep] = useState(1);
   const [newNumber, setNewNumber] = useState('');
   const [otp, setOtp] = useState('');
   const [loading, setLoading] = useState(false);
 
   const handleRequestOTP = async () => {
-    if (newNumber.length < 10) {
+    if (newNumber.trim().length < 10) {
       alert('Please enter a valid mobile number.');
       return;
     }
     setLoading(true);
     try {
-      await requestNumberChange(newNumber);
+      await requestNumberChange(newNumber.trim());
       setStep(2);
     } catch (error) {
       alert(error.response?.data?.message || 'Failed to send OTP.');
@@ -35,13 +36,23 @@ const ChangeNumberScreen = ({ navigation }) => {
   };
 
   const handleConfirm = async () => {
-    if (otp.length !== 6) {
+    if (otp.trim().length !== 6) {
       alert('Please enter the 6-digit OTP.');
       return;
     }
     setLoading(true);
     try {
-      await confirmNumberChange(otp);
+      await confirmNumberChange(otp.trim());
+
+      const existingStr = await AsyncStorage.getItem('userData');
+      if (existingStr) {
+        const updatedUser = {
+          ...JSON.parse(existingStr),
+          mobileNumber: newNumber.trim(),
+        };
+        await AsyncStorage.setItem('userData', JSON.stringify(updatedUser));
+      }
+
       alert('Mobile number updated successfully!');
       navigation.goBack();
     } catch (error) {

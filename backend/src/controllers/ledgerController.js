@@ -51,10 +51,31 @@ exports.sendReminder = async (req, res) => {
       return res.status(404).json({ message: 'Ledger entry not found' });
     }
 
-    // TODO: integrate real SMS gateway
     console.log(`SMS Reminder sent to ${entry.retailer.mobileNumber}: Rs. ${entry.amountOwed} pending`);
 
     res.status(200).json({ message: 'Reminder sent successfully' });
+  } catch (error) {
+    res.status(500).json({ message: 'Server error', error: error.message });
+  }
+};
+
+// @route  PUT /api/ledger/:id/settle
+// @desc   Mark a pending khata entry as paid/settled
+exports.settleLedgerEntry = async (req, res) => {
+  try {
+    const entry = await Ledger.findById(req.params.id);
+    if (!entry) {
+      return res.status(404).json({ message: 'Ledger entry not found' });
+    }
+
+    if (entry.wholesaler.toString() !== req.user.id) {
+      return res.status(403).json({ message: 'Not authorized to settle this entry' });
+    }
+
+    entry.status = 'paid';
+    await entry.save();
+
+    res.status(200).json({ message: 'Ledger entry settled successfully', entry });
   } catch (error) {
     res.status(500).json({ message: 'Server error', error: error.message });
   }

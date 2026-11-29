@@ -14,3 +14,8 @@ export const sendReminder = async (ledgerId) => {
   const response = await api.put(`/ledger/${ledgerId}/remind`);
   return response.data;
 };
+
+export const settleLedgerEntry = async (ledgerId) => {
+  const response = await api.put(`/ledger/${ledgerId}/settle`);
+  return response.data;
+};

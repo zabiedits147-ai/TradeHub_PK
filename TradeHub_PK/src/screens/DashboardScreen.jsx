@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -7,12 +7,13 @@ import {
   StyleSheet,
   Alert,
 } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, CommonActions } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { colors, spacing, radius, typography, shadow } from '../utils/theme';
 import { getMarketInsights, getTradingVolume } from '../services/insightService';
+
 const getFormattedDate = () => {
   const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -21,13 +22,15 @@ const getFormattedDate = () => {
 };
 
 const DashboardScreen = ({ navigation }) => {
-  const [businessName, setBusinessName] = useState('');
+  const [user, setUser] = useState(null);
+  const [isSeller, setIsSeller] = useState(false);
+  const [businessName, setBusinessName] = useState('Trader');
   const [menuVisible, setMenuVisible] = useState(false);
- const [insights, setInsights] = useState([]);
+  const [insights, setInsights] = useState([]);
   const [tradingVolume, setTradingVolume] = useState(0);
   const [growthPercent, setGrowthPercent] = useState(0);
 
- const loadInsights = React.useCallback(async () => {
+  const loadInsights = useCallback(async () => {
     try {
       const data = await getMarketInsights();
       const mapped = data.map((item) => ({
@@ -40,7 +43,7 @@ const DashboardScreen = ({ navigation }) => {
     }
   }, []);
 
-  const loadTradingVolume = React.useCallback(async () => {
+  const loadTradingVolume = useCallback(async () => {
     try {
       const data = await getTradingVolume();
       setTradingVolume(data.volume || 0);
@@ -51,69 +54,149 @@ const DashboardScreen = ({ navigation }) => {
   }, []);
 
   useFocusEffect(
-    React.useCallback(() => {
-      const loadUser = async () => {
+    useCallback(() => {
+      let intervalId = null;
+
+      const initDashboard = async () => {
+        const token = await AsyncStorage.getItem('authToken');
         const userDataStr = await AsyncStorage.getItem('userData');
-        const userData = userDataStr ? JSON.parse(userDataStr) : null;
-        setBusinessName(userData?.shopName || 'Trader');
+        const activeView = await AsyncStorage.getItem('activeView');
+        const parsed = token && userDataStr ? JSON.parse(userDataStr) : null;
+
+        setUser(parsed);
+        if (parsed) {
+          setBusinessName(parsed.shopName || 'Trader');
+          const sellerMode =
+            activeView === 'seller' ||
+            (activeView !== 'buyer' && parsed.role === 'wholesaler');
+          setIsSeller(sellerMode);
+
+          loadInsights();
+          loadTradingVolume();
+          intervalId = setInterval(() => {
+            loadInsights();
+            loadTradingVolume();
+          }, 15000);
+        } else {
+          setBusinessName('Guest Explorer');
+          setIsSeller(false);
+          setInsights([]);
+          setTradingVolume(0);
+          setGrowthPercent(0);
+        }
       };
 
-      loadUser();
-      loadInsights();
-      loadTradingVolume();
+      initDashboard();
 
-      // Auto-refresh insights + volume every 15 seconds while Dashboard is focused — live feed effect
-      const intervalId = setInterval(() => {
-        loadInsights();
-        loadTradingVolume();
-      }, 15000);
-
-      return () => clearInterval(intervalId);
-    }, [loadInsights])
+      return () => {
+        if (intervalId) clearInterval(intervalId);
+      };
+    }, [loadInsights, loadTradingVolume])
   );
 
-const menuItems = [
-    { id: '1', title: 'Live Bidding', subtitle: 'Bid & negotiate', icon: 'gavel', screen: 'Bidding', color: '#1B7A4A', bg: '#E7F3EC' },
-    { id: '2', title: 'Digital Khata', subtitle: 'Track your dues', icon: 'book-open-variant', screen: 'Ledger', color: '#2563EB', bg: '#EFF4FF' },
-    { id: '3', title: 'AI Predictor', subtitle: 'Sales forecast', icon: 'chart-line', screen: 'AI Tools', color: '#7C3AED', bg: '#F5F0FE' },
-    { id: '5', title: 'Pool Buying', subtitle: 'Buy in bulk', icon: 'account-group-outline', screen: 'PoolBuying', color: '#EA580C', bg: '#FFF1E9' },
-    { id: '6', title: 'Inventory', subtitle: 'Scan & manage stock', icon: 'barcode-scan', screen: 'InventoryList', color: '#0891B2', bg: '#ECFAFC' },
-    { id: '7', title: 'Visual Search', subtitle: 'Find by photo', icon: 'image-search-outline', screen: 'VisualSearch', color: '#DB2777', bg: '#FEF0F6' },
+  const goToLogin = () => {
+    navigation.dispatch(
+      CommonActions.reset({
+        index: 0,
+        routes: [{ name: 'OTPLogin' }],
+      })
+    );
+  };
+
+  const menuItems = [
+    {
+      id: '1',
+      title: 'Live Bidding',
+      subtitle: isSeller ? 'Manage buyer offers' : 'Bid & negotiate',
+      icon: 'gavel',
+      screen: 'Bidding',
+      color: '#1B7A4A',
+      bg: '#E7F3EC',
+      requiresAuth: false,
+    },
+    {
+      id: '2',
+      title: 'Visual Search',
+      subtitle: 'Find by photo',
+      icon: 'image-search-outline',
+      screen: 'VisualSearch',
+      color: '#DB2777',
+      bg: '#FEF0F6',
+      requiresAuth: false,
+    },
+    {
+      id: '3',
+      title: 'Pool Buying',
+      subtitle: 'Buy in bulk',
+      icon: 'account-group-outline',
+      screen: 'PoolBuying',
+      color: '#EA580C',
+      bg: '#FFF1E9',
+      requiresAuth: true,
+    },
+    {
+      id: '4',
+      title: 'Digital Khata',
+      subtitle: 'Track your dues',
+      icon: 'book-open-variant',
+      screen: 'Ledger',
+      color: '#2563EB',
+      bg: '#EFF4FF',
+      requiresAuth: true,
+    },
+    {
+      id: '5',
+      title: 'Inventory',
+      subtitle: 'Scan & manage stock',
+      icon: 'barcode-scan',
+      screen: 'InventoryList',
+      color: '#0891B2',
+      bg: '#ECFAFC',
+      requiresAuth: true,
+    },
+    isSeller
+      ? {
+          id: '6',
+          title: 'AI Predictor',
+          subtitle: '7-day sales forecast',
+          icon: 'chart-line',
+          screen: 'AI Forecast',
+          color: '#7C3AED',
+          bg: '#F5F0FE',
+          requiresAuth: true,
+        }
+      : {
+          id: '6',
+          title: 'Verify Shop',
+          subtitle: 'NTN / CNIC badge',
+          icon: 'shield-check-outline',
+          screen: 'VerifyBusinessUpdate',
+          color: '#7C3AED',
+          bg: '#F5F0FE',
+          requiresAuth: true,
+        },
   ];
 
- const handleLogout = () => {
+  const handleLogout = () => {
     setMenuVisible(false);
     Alert.alert('Logout', 'Are you sure you want to logout?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Logout',
         style: 'destructive',
-        onPress: () => {
-          console.log('STEP 1: onPress fired');
-          Promise.all([
-            AsyncStorage.removeItem('authToken'),
-            AsyncStorage.removeItem('userData'),
-          ])
-            .then(() => {
-              console.log('STEP 2: storage cleared');
-              const parentNav = navigation.getParent();
-              console.log('STEP 3: parentNav =', parentNav ? 'EXISTS' : 'NULL');
-              const grandParentNav = parentNav ? parentNav.getParent() : null;
-              console.log('STEP 4: grandParentNav =', grandParentNav ? 'EXISTS' : 'NULL');
-              if (grandParentNav) {
-                grandParentNav.reset({ index: 0, routes: [{ name: 'OTPLogin' }] });
-                console.log('STEP 5: reset called on grandParentNav');
-              } else if (parentNav) {
-                parentNav.reset({ index: 0, routes: [{ name: 'OTPLogin' }] });
-                console.log('STEP 5: reset called on parentNav instead');
-              } else {
-                navigation.reset({ index: 0, routes: [{ name: 'OTPLogin' }] });
-                console.log('STEP 5: reset called on navigation directly');
-              }
-            })
-            .catch((e) => {
-              console.log('CAUGHT ERROR:', e.message);
-            });
+        onPress: async () => {
+          try {
+            await AsyncStorage.removeItem('authToken');
+            await AsyncStorage.removeItem('userData');
+            await AsyncStorage.removeItem('user');
+            await AsyncStorage.removeItem('userRole');
+            await AsyncStorage.removeItem('activeView');
+            setUser(null);
+            setIsSeller(false);
+            goToLogin();
+          } catch (e) {
+            console.log('Logout error:', e.message);
+          }
         },
       },
     ]);
@@ -124,12 +207,19 @@ const menuItems = [
     navigation?.navigate('Settings');
   };
 
-  const handleMenuPress = (screen) => {
-    if (!screen) {
-      Alert.alert('Coming Soon', 'Ye feature abhi under development hai.');
+  const handleMenuPress = (item) => {
+    if (item.requiresAuth && !user) {
+      Alert.alert(
+        'Account Required',
+        `Please login or create a free Buyer/Seller account to access ${item.title}.`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Login / Sign Up', onPress: goToLogin },
+        ]
+      );
       return;
     }
-    navigation?.navigate(screen);
+    navigation?.navigate(item.screen);
   };
 
   return (
@@ -139,39 +229,82 @@ const menuItems = [
           <Icon name="bank-outline" size={20} color={colors.primary} />
           <Text style={styles.brand}>TradeHub PK</Text>
         </View>
-        <TouchableOpacity style={styles.avatarCircle} onPress={() => setMenuVisible(true)} activeOpacity={0.8}>
-          <Icon name="account" size={17} color={colors.textInverse} />
+        <TouchableOpacity
+          style={styles.avatarCircle}
+          onPress={() => setMenuVisible(true)}
+          activeOpacity={0.8}
+        >
+          <Icon name={isSeller ? 'storefront' : 'account'} size={17} color={colors.textInverse} />
         </TouchableOpacity>
       </View>
 
       {menuVisible && (
-        <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setMenuVisible(false)}>
+        <TouchableOpacity
+          style={styles.modalOverlay}
+          activeOpacity={1}
+          onPress={() => setMenuVisible(false)}
+        >
           <View style={styles.profileMenu}>
-            <TouchableOpacity style={styles.profileMenuItem} onPress={handleSettingsPress} activeOpacity={0.7}>
-              <View style={styles.profileMenuIconWrap}>
-                <Icon name="cog-outline" size={16} color={colors.primary} />
-              </View>
-              <Text style={styles.profileMenuText}>Settings</Text>
-            </TouchableOpacity>
-            <View style={styles.profileMenuDivider} />
-            <TouchableOpacity style={styles.profileMenuItem} onPress={handleLogout} activeOpacity={0.7}>
-              <View style={styles.profileMenuIconWrapDanger}>
-                <Icon name="logout" size={16} color="#DC2626" />
-              </View>
-              <Text style={[styles.profileMenuText, { color: '#DC2626' }]}>Logout</Text>
-            </TouchableOpacity>
+            {user ? (
+              <>
+                <TouchableOpacity
+                  style={styles.profileMenuItem}
+                  onPress={handleSettingsPress}
+                  activeOpacity={0.7}
+                >
+                  <View style={styles.profileMenuIconWrap}>
+                    <Icon name="cog-outline" size={16} color={colors.primary} />
+                  </View>
+                  <Text style={styles.profileMenuText}>Settings</Text>
+                </TouchableOpacity>
+                <View style={styles.profileMenuDivider} />
+                <TouchableOpacity
+                  style={styles.profileMenuItem}
+                  onPress={handleLogout}
+                  activeOpacity={0.7}
+                >
+                  <View style={styles.profileMenuIconWrapDanger}>
+                    <Icon name="logout" size={16} color="#DC2626" />
+                  </View>
+                  <Text style={[styles.profileMenuText, { color: '#DC2626' }]}>Logout</Text>
+                </TouchableOpacity>
+              </>
+            ) : (
+              <TouchableOpacity
+                style={styles.profileMenuItem}
+                onPress={() => {
+                  setMenuVisible(false);
+                  goToLogin();
+                }}
+                activeOpacity={0.7}
+              >
+                <View style={styles.profileMenuIconWrap}>
+                  <Icon name="login" size={16} color={colors.primary} />
+                </View>
+                <Text style={styles.profileMenuText}>Login / Sign Up</Text>
+              </TouchableOpacity>
+            )}
           </View>
         </TouchableOpacity>
       )}
 
       <ScrollView showsVerticalScrollIndicator={false}>
         <View style={styles.header}>
-          <Text style={styles.businessName}>Welcome back,{'\n'}{businessName}!</Text>
+          <Text style={styles.businessName}>
+            {user ? `Welcome back,\n${businessName}!` : 'Welcome to\nTradeHub PK!'}
+          </Text>
           <View style={styles.metaRow}>
             <Icon name="calendar-blank-outline" size={13} color={colors.textSecondary} />
             <Text style={styles.metaText}>{getFormattedDate()}</Text>
-            <Icon name="shield-check-outline" size={13} color={colors.primary} style={{ marginLeft: spacing.md }} />
-            <Text style={[styles.metaText, { color: colors.primary }]}>Pro Account</Text>
+            <Icon
+              name={user ? 'shield-check-outline' : 'compass-outline'}
+              size={13}
+              color={colors.primary}
+              style={{ marginLeft: spacing.md }}
+            />
+            <Text style={[styles.metaText, { color: colors.primary }]}>
+              {!user ? 'Explore Mode' : isSeller ? 'Seller Workspace' : 'Buyer Workspace'}
+            </Text>
           </View>
         </View>
 
@@ -188,18 +321,19 @@ const menuItems = [
                 color={colors.primary}
               />
               <Text style={styles.growthText}>
-                {growthPercent >= 0 ? '+' : ''}{growthPercent}%
+                {growthPercent >= 0 ? '+' : ''}
+                {growthPercent}%
               </Text>
             </View>
           </View>
         </View>
 
         <View style={styles.grid}>
-          {menuItems.map(item => (
+          {menuItems.map((item) => (
             <TouchableOpacity
               key={item.id}
               style={styles.gridCard}
-              onPress={() => handleMenuPress(item.screen)}
+              onPress={() => handleMenuPress(item)}
               activeOpacity={0.75}
             >
               <View style={[styles.gridIconWrap, { backgroundColor: item.bg }]}>
@@ -221,26 +355,30 @@ const menuItems = [
             </View>
           </View>
           {insights.length === 0 && (
-            <Text style={{ color: colors.textMuted, fontSize: 12 }}>No activity yet — insights will appear as trading begins.</Text>
+            <Text style={{ color: colors.textMuted, fontSize: 12 }}>
+              {user
+                ? 'No activity yet — insights will appear as trading begins.'
+                : 'Login to view live market insights and accepted deal volume.'}
+            </Text>
           )}
-          {insights.map(item => (
+          {insights.map((item) => (
             <TouchableOpacity
               key={item.id}
               style={styles.insightRow}
               activeOpacity={0.7}
-              onPress={() => {
-                if (item.productId) {
-                  navigation.navigate('Bidding');
-                }
-              }}
+              onPress={() => navigation.navigate('Bidding')}
             >
               <View style={styles.insightThumb}>
                 <Icon name="chart-line" size={20} color={colors.primary} />
               </View>
               <View style={styles.insightTextWrap}>
                 <Text style={[styles.insightTag, { color: item.tagColor }]}>{item.tag}</Text>
-                <Text style={styles.insightTitle} numberOfLines={2}>{item.title}</Text>
-                <Text style={styles.insightSubtitle} numberOfLines={1}>{item.subtitle}</Text>
+                <Text style={styles.insightTitle} numberOfLines={2}>
+                  {item.title}
+                </Text>
+                <Text style={styles.insightSubtitle} numberOfLines={1}>
+                  {item.subtitle}
+                </Text>
               </View>
             </TouchableOpacity>
           ))}
@@ -298,7 +436,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
   },
   growthText: { color: colors.primary, ...typography.caption, marginLeft: 2, fontWeight: '700' },
-grid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 14, marginTop: spacing.xl },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 14, marginTop: spacing.xl },
   gridCard: {
     width: '46%',
     backgroundColor: colors.bgCard,
@@ -348,7 +486,14 @@ grid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 14, marginTop
   insightTitle: { ...typography.captionBold, color: colors.textPrimary, marginTop: 2 },
   insightSubtitle: { ...typography.small, color: colors.textSecondary, marginTop: 2 },
   insightsHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.md },
-  liveBadge: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.primaryLight, paddingHorizontal: spacing.sm, paddingVertical: 3, borderRadius: radius.pill },
+  liveBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.primaryLight,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+  },
   liveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.primary, marginRight: 4 },
   liveText: { fontSize: 9, fontWeight: '700', color: colors.primary, letterSpacing: 0.5 },
   modalOverlay: {
@@ -366,7 +511,7 @@ grid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 14, marginTop
     backgroundColor: colors.bgCard,
     borderRadius: radius.xl,
     paddingVertical: 8,
-    width: 180,
+    width: 190,
     borderWidth: 1,
     borderColor: colors.borderLight,
     elevation: 10,

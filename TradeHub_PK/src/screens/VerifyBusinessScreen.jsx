@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -9,6 +9,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { verifyBusiness } from '../services/authService';
 
@@ -18,16 +19,45 @@ const VerifyBusinessScreen = ({ navigation }) => {
   const [address, setAddress] = useState('');
   const [loading, setLoading] = useState(false);
 
+  useEffect(() => {
+    AsyncStorage.getItem('userData').then((str) => {
+      if (str) {
+        const parsed = JSON.parse(str);
+        if (parsed.shopName) setShopName(parsed.shopName);
+        if (parsed.ntnCnic) setNtnCnic(parsed.ntnCnic);
+        if (parsed.address) setAddress(parsed.address);
+      }
+    });
+  }, []);
+
   const handleSubmit = async () => {
-    if (!shopName || !ntnCnic || !address) {
+    if (!shopName.trim() || !ntnCnic.trim() || !address.trim()) {
       alert('Please fill all fields before submitting.');
       return;
     }
 
     setLoading(true);
     try {
-      await verifyBusiness(shopName, ntnCnic, address);
-      navigation?.replace('MainApp');
+      await verifyBusiness(shopName.trim(), ntnCnic.trim(), address.trim());
+
+      const existingStr = await AsyncStorage.getItem('userData');
+      if (existingStr) {
+        const updated = {
+          ...JSON.parse(existingStr),
+          shopName: shopName.trim(),
+          ntnCnic: ntnCnic.trim(),
+          address: address.trim(),
+          isVerified: true,
+        };
+        await AsyncStorage.setItem('userData', JSON.stringify(updated));
+      }
+
+      alert('Business verified! Your Verified Business badge is now active.');
+      if (navigation?.canGoBack()) {
+        navigation.goBack();
+      } else {
+        navigation?.replace('MainApp');
+      }
     } catch (error) {
       const message = error.response?.data?.message || 'Verification failed. Please try again.';
       alert(message);
@@ -45,7 +75,7 @@ const VerifyBusinessScreen = ({ navigation }) => {
           </TouchableOpacity>
           <Text style={styles.headerTitle}>TradeHub PK</Text>
           <View style={styles.avatarCircle}>
-            <Icon name="account" size={16} color="#FFFFFF" />
+            <Icon name="shield-check" size={16} color="#FFFFFF" />
           </View>
         </View>
 
@@ -130,7 +160,7 @@ const styles = StyleSheet.create({
     width: 26,
     height: 26,
     borderRadius: 13,
-    backgroundColor: '#111827',
+    backgroundColor: '#1B7A4A',
     alignItems: 'center',
     justifyContent: 'center',
   },

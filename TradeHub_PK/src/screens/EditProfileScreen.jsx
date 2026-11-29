@@ -27,7 +27,7 @@ const EditProfileScreen = ({ navigation }) => {
       const userData = userDataStr ? JSON.parse(userDataStr) : null;
       if (userData) {
         setShopName(userData.shopName || '');
-        setShopAddress(userData.shopAddress || '');
+        setShopAddress(userData.shopAddress || userData.address || '');
         setMobileNumber(userData.mobileNumber || '');
       }
       setLoadingUser(false);
@@ -43,7 +43,19 @@ const EditProfileScreen = ({ navigation }) => {
 
     setLoading(true);
     try {
-      await updateProfile(shopName, shopAddress);
+      await updateProfile(shopName.trim(), shopAddress.trim());
+
+      const existingStr = await AsyncStorage.getItem('userData');
+      if (existingStr) {
+        const updatedUser = {
+          ...JSON.parse(existingStr),
+          shopName: shopName.trim(),
+          shopAddress: shopAddress.trim(),
+          address: shopAddress.trim(),
+        };
+        await AsyncStorage.setItem('userData', JSON.stringify(updatedUser));
+      }
+
       alert('Profile updated successfully!');
       navigation?.goBack();
     } catch (error) {

@@ -1,10 +1,12 @@
 const Product = require('../models/Product');
 
 // @route  GET /api/products
-// @desc   Get all active products
+// @desc   Get all active products (newest first)
 exports.getProducts = async (req, res) => {
   try {
-    const products = await Product.find({ status: 'active' }).populate('seller', 'shopName mobileNumber');
+    const products = await Product.find({ status: 'active' })
+      .populate('seller', 'shopName mobileNumber')
+      .sort({ createdAt: -1 });
     res.status(200).json(products);
   } catch (error) {
     res.status(500).json({ message: 'Server error', error: error.message });
@@ -17,6 +19,10 @@ exports.createProduct = async (req, res) => {
   try {
     const { title, description, originalPrice, category, badge, imageUrl } = req.body;
     const seller = req.user.id;
+
+    if (!title || !originalPrice) {
+      return res.status(400).json({ message: 'Title and price are required' });
+    }
 
     const product = await Product.create({
       seller,

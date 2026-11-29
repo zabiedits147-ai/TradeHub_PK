@@ -7,6 +7,7 @@ const User = require('./src/models/User');
 const Product = require('./src/models/Product');
 
 const AI_SERVICE_DIR = path.join(__dirname, '..', 'ai-service');
+const TARGET_PER_CATEGORY = 170; // 170 x 6 categories = ~1,000 products
 
 // 6 Flipkart CSV files + high-res category images for Catalog & OpenCV Visual Search
 const CATEGORIES = [
@@ -93,7 +94,7 @@ async function seedProducts() {
   try {
     const mongoUri = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/tradehub';
     await mongoose.connect(mongoUri);
-    console.log('Connected to MongoDB:', mongoUri);
+    console.log('Connected to MongoDB');
 
     // Find or create a verified wholesaler account
     let wholesaler = await User.findOne({ role: 'wholesaler' });
@@ -109,6 +110,11 @@ async function seedProducts() {
       });
       console.log('Created default Wholesaler:', wholesaler.shopName);
     }
+
+    // Track existing titles so re-running never creates duplicate listings
+    const existingDocs = await Product.find({}, { title: 1 }).lean();
+    const existingTitles = new Set(existingDocs.map((doc) => doc.title));
+    console.log(`Existing products in database: ${existingTitles.size}`);
 
     const productsToInsert = [];
 
@@ -129,8 +135,10 @@ async function seedProducts() {
       const priceIdx = headers.findIndex((h) => h.toLowerCase().includes('selling price'));
       const detailsIdx = headers.findIndex((h) => h.toLowerCase() === 'details');
 
-      let count = 0;
-      for (let i = 1; i < lines.length && count < 10; i++) {
+      let categoryTotal = 0;
+      let newlyPrepared = 0;
+
+      for (let i = 1; i < lines.length && categoryTotal < TARGET_PER_CATEGORY; i++) {
         const cols = parseCSVLine(lines[i]);
         const rawName = cols[nameIdx] || '';
         const brand = cols[brandIdx] || '';
@@ -139,19 +147,24 @@ async function seedProducts() {
 
         if (!rawName || isNaN(rawPrice) || rawPrice <= 0) continue;
 
-        // Clean bracketed specs into readable wholesale description
+        const title = rawName.length > 85 ? rawName.substring(0, 82) + '...' : rawName;
+        categoryTotal++;
+
+        // Skip if already in MongoDB from the earlier 60-item seed
+        if (existingTitles.has(title)) continue;
+        existingTitles.add(title);
+
         details = details
           .replace(/[\[\]']/g, '')
           .replace(/\s+/g, ' ')
           .trim();
 
-        // Convert INR to realistic PKR B2B wholesale rate (~3.1x)
         const pkrPrice = Math.round((rawPrice * 3.1) / 100) * 100;
-        const imgUrl = item.images[count % item.images.length];
+        const imgUrl = item.images[categoryTotal % item.images.length];
 
         productsToInsert.push({
           seller: wholesaler._id,
-          title: rawName.length > 85 ? rawName.substring(0, 82) + '...' : rawName,
+          title,
           description: `Brand: ${brand} | Wholesale Bulk Lot. Specs: ${details}`,
           originalPrice: pkrPrice,
           category: item.category,
@@ -159,17 +172,17 @@ async function seedProducts() {
           imageUrl: imgUrl,
           status: 'active',
         });
-        count++;
+        newlyPrepared++;
       }
-      console.log(`Prepared ${count} products from ${item.file}`);
+      console.log(`Prepared ${newlyPrepared} new products from ${item.file}`);
     }
 
     if (productsToInsert.length > 0) {
       await Product.insertMany(productsToInsert);
-      console.log(`\nSUCCESS! Inserted ${productsToInsert.length} Kaggle Flipkart products into MongoDB.`);
-    } else {
-      console.log('No products found to insert.');
     }
+
+    const totalInDb = await Product.countDocuments();
+    console.log(`\nSUCCESS! Added ${productsToInsert.length} new products. Total products in MongoDB: ${totalInDb}`);
 
     await mongoose.disconnect();
     process.exit(0);

@@ -22,6 +22,9 @@ const rnBiometrics = new ReactNativeBiometrics();
 const { width } = Dimensions.get('window');
 
 const OTPLoginScreen = ({ navigation }) => {
+  const [role, setRole] = useState('retailer'); // 'retailer' = Buyer, 'wholesaler' = Seller
+  const [shopName, setShopName] = useState('');
+  const [city, setCity] = useState('');
   const [mobileNumber, setMobileNumber] = useState('');
   const [loading, setLoading] = useState(false);
   const [checkingBiometric, setCheckingBiometric] = useState(false);
@@ -32,11 +35,12 @@ const OTPLoginScreen = ({ navigation }) => {
     checkSavedLogin();
   }, []);
 
-const checkSavedLogin = async () => {
+  const checkSavedLogin = async () => {
     try {
       const number = await AsyncStorage.getItem('savedMobileNumber');
       const biometricEnabled = await AsyncStorage.getItem('biometricEnabled');
-      if (number && biometricEnabled === 'true') {
+      const token = await AsyncStorage.getItem('authToken');
+      if (number && biometricEnabled === 'true' && token) {
         setHasSavedLogin(true);
         setSavedNumber(number);
       }
@@ -69,13 +73,22 @@ const checkSavedLogin = async () => {
 
   const handleGetOTP = async () => {
     if (mobileNumber.length < 10) {
-      alert('Please enter a valid mobile number.');
+      alert('Please enter a valid mobile number (e.g., 03001234567).');
       return;
     }
     setLoading(true);
     try {
-      await sendOTP(mobileNumber);
-      navigation?.navigate('VerifyOTP', { mobileNumber });
+      await sendOTP(mobileNumber, {
+        role,
+        shopName,
+        shopAddress: city,
+      });
+      navigation?.navigate('VerifyOTP', {
+        mobileNumber,
+        role,
+        shopName,
+        shopAddress: city,
+      });
     } catch (error) {
       const message = error.response?.data?.message || 'Failed to send OTP. Check your connection.';
       alert(message);
@@ -118,7 +131,6 @@ const checkSavedLogin = async () => {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          {/* White card — logo now fully inside */}
           <View style={styles.card}>
             <LinearGradient
               colors={['#1B7A4A', '#22A05E']}
@@ -135,8 +147,8 @@ const checkSavedLogin = async () => {
             </Text>
             <Text style={styles.brandTag}>PAKISTAN'S DIGITAL WHOLESALE MARKET</Text>
 
-            <Text style={styles.welcomeTitle}>Welcome Back</Text>
-            <Text style={styles.subtitle}>Secure Login Panel</Text>
+            <Text style={styles.welcomeTitle}>Login or Create Account</Text>
+            <Text style={styles.subtitle}>Select your account type to get started</Text>
 
             {/* Fingerprint login */}
             {hasSavedLogin && (
@@ -169,7 +181,72 @@ const checkSavedLogin = async () => {
               </>
             )}
 
-            <Text style={styles.label}>Mobile Number</Text>
+            {/* Account Type Selector: Buyer vs Seller */}
+            <Text style={styles.label}>Account Type</Text>
+            <View style={styles.roleRow}>
+              <TouchableOpacity
+                style={[styles.roleCard, role === 'retailer' && styles.roleCardActive]}
+                onPress={() => setRole('retailer')}
+                activeOpacity={0.85}
+              >
+                <Icon
+                  name="cart-outline"
+                  size={22}
+                  color={role === 'retailer' ? '#1B7A4A' : '#6B7280'}
+                />
+                <Text style={[styles.roleTitle, role === 'retailer' && styles.roleTitleActive]}>
+                  Buyer
+                </Text>
+                <Text style={styles.roleDesc}>Retailer / Shop</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.roleCard, role === 'wholesaler' && styles.roleCardActive]}
+                onPress={() => setRole('wholesaler')}
+                activeOpacity={0.85}
+              >
+                <Icon
+                  name="storefront-outline"
+                  size={22}
+                  color={role === 'wholesaler' ? '#1B7A4A' : '#6B7280'}
+                />
+                <Text style={[styles.roleTitle, role === 'wholesaler' && styles.roleTitleActive]}>
+                  Seller
+                </Text>
+                <Text style={styles.roleDesc}>Wholesaler / Dealer</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Shop / Business Name */}
+            <Text style={styles.label}>Shop / Business Name</Text>
+            <View style={styles.inputWrap}>
+              <Icon name="store-outline" size={18} color="#9CA3AF" style={{ marginLeft: 14 }} />
+              <TextInput
+                style={styles.input}
+                placeholder={role === 'wholesaler' ? 'e.g., Al-Madina Wholesale Hub' : 'e.g., Hassan Electronics'}
+                placeholderTextColor="#9CA3AF"
+                value={shopName}
+                onChangeText={setShopName}
+                editable={!loading}
+              />
+            </View>
+
+            {/* City */}
+            <Text style={styles.label}>City</Text>
+            <View style={styles.inputWrap}>
+              <Icon name="map-marker-outline" size={18} color="#9CA3AF" style={{ marginLeft: 14 }} />
+              <TextInput
+                style={styles.input}
+                placeholder="e.g., Lahore, Attock, Karachi"
+                placeholderTextColor="#9CA3AF"
+                value={city}
+                onChangeText={setCity}
+                editable={!loading}
+              />
+            </View>
+
+            {/* Mobile Number */}
+            <Text style={styles.label}>Mobile Number *</Text>
             <View style={styles.inputWrap}>
               <Icon name="cellphone" size={18} color="#9CA3AF" style={{ marginLeft: 14 }} />
               <TextInput
@@ -195,13 +272,21 @@ const checkSavedLogin = async () => {
                   <ActivityIndicator color="#FFFFFF" />
                 ) : (
                   <>
-                    <Text style={styles.otpBtnText}>Get OTP via SMS</Text>
+                    <Text style={styles.otpBtnText}>Get Verification OTP</Text>
                     <View style={styles.otpBtnIconWrap}>
                       <Icon name="arrow-right" size={16} color="#1B7A4A" />
                     </View>
                   </>
                 )}
               </LinearGradient>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => navigation?.replace('MainApp')}
+              style={styles.guestBtn}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.guestBtnText}>Continue Exploring as Guest</Text>
             </TouchableOpacity>
 
             <View style={styles.footerNoteRow}>
@@ -236,22 +321,22 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     right: 0,
-    height: 200,
+    height: 180,
   },
-  statusSpacer: { height: Platform.OS === 'android' ? 30 : 50 },
+  statusSpacer: { height: Platform.OS === 'android' ? 24 : 44 },
   waveTop: {
     position: 'absolute',
-    top: 60,
+    top: 50,
     left: 0,
   },
-  scrollContent: { flexGrow: 1, paddingTop: 170, paddingBottom: 40 },
+  scrollContent: { flexGrow: 1, paddingTop: 115, paddingBottom: 60 },
   card: {
     marginHorizontal: 20,
     backgroundColor: '#FFFFFF',
     borderRadius: 28,
     paddingHorizontal: 24,
-    paddingTop: 10,
-    paddingBottom: 28,
+    paddingTop: 14,
+    paddingBottom: 24,
     alignItems: 'center',
     elevation: 6,
     shadowColor: '#000',
@@ -260,12 +345,12 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 8 },
   },
   logoCircle: {
-    width: 64,
-    height: 64,
+    width: 60,
+    height: 60,
     borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 14,
+    marginBottom: 12,
     elevation: 6,
     shadowColor: '#1B7A4A',
     shadowOpacity: 0.3,
@@ -276,22 +361,22 @@ const styles = StyleSheet.create({
   brandDark: { color: '#111827' },
   brandGreen: { color: '#1B7A4A' },
   brandTag: { fontSize: 10, fontWeight: '700', color: '#9CA3AF', letterSpacing: 1, marginTop: 4 },
-  welcomeTitle: { fontSize: 20, fontWeight: '700', color: '#111827', marginTop: 22 },
-  subtitle: { fontSize: 13, color: '#6B7280', marginTop: 4, marginBottom: 6 },
+  welcomeTitle: { fontSize: 19, fontWeight: '700', color: '#111827', marginTop: 16 },
+  subtitle: { fontSize: 13, color: '#6B7280', marginTop: 4, marginBottom: 4 },
   fingerprintCard: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#F7F9F8',
     borderRadius: 16,
-    padding: 14,
-    marginTop: 20,
+    padding: 12,
+    marginTop: 14,
     width: '100%',
     borderWidth: 1.5,
     borderColor: '#1B7A4A',
   },
   fingerprintIconWrap: {
-    width: 44,
-    height: 44,
+    width: 40,
+    height: 40,
     borderRadius: 12,
     backgroundColor: '#E7F3EC',
     alignItems: 'center',
@@ -299,25 +384,43 @@ const styles = StyleSheet.create({
   },
   fingerprintTitle: { fontSize: 13, fontWeight: '700', color: '#111827' },
   fingerprintSub: { fontSize: 11, color: '#6B7280', marginTop: 2 },
-  dividerRow: { flexDirection: 'row', alignItems: 'center', marginTop: 20, width: '100%' },
+  dividerRow: { flexDirection: 'row', alignItems: 'center', marginTop: 14, width: '100%' },
   dividerLine: { flex: 1, height: 1, backgroundColor: '#E5E7EB' },
   dividerText: { fontSize: 10, color: '#9CA3AF', marginHorizontal: 10, fontWeight: '700', letterSpacing: 0.3 },
-  label: { fontSize: 13, fontWeight: '700', color: '#111827', marginTop: 20, marginBottom: 8, alignSelf: 'flex-start' },
+  label: { fontSize: 13, fontWeight: '700', color: '#111827', marginTop: 14, marginBottom: 6, alignSelf: 'flex-start' },
+  roleRow: { flexDirection: 'row', justifyContent: 'space-between', width: '100%', gap: 10 },
+  roleCard: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 8,
+    borderRadius: 14,
+    backgroundColor: '#F3F4F6',
+    borderWidth: 1.5,
+    borderColor: 'transparent',
+  },
+  roleCardActive: {
+    backgroundColor: '#E7F3EC',
+    borderColor: '#1B7A4A',
+  },
+  roleTitle: { fontSize: 14, fontWeight: '700', color: '#374151', marginTop: 4 },
+  roleTitleActive: { color: '#1B7A4A' },
+  roleDesc: { fontSize: 10, color: '#6B7280', marginTop: 2 },
   inputWrap: {
     flexDirection: 'row',
     alignItems: 'center',
     width: '100%',
-    height: 54,
+    height: 50,
     backgroundColor: '#F3F4F6',
     borderRadius: 16,
   },
   input: { flex: 1, marginLeft: 10, fontSize: 14, color: '#111827', fontWeight: '500' },
-  otpBtnWrap: { width: '100%', marginTop: 24 },
+  otpBtnWrap: { width: '100%', marginTop: 20 },
   otpBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    height: 56,
+    height: 54,
     borderRadius: 16,
     elevation: 5,
     shadowColor: '#1B7A4A',
@@ -334,7 +437,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  footerNoteRow: { flexDirection: 'row', alignItems: 'center', marginTop: 18 },
+  guestBtn: { marginTop: 14, paddingVertical: 6 },
+  guestBtnText: { fontSize: 13, fontWeight: '700', color: '#1B7A4A' },
+  footerNoteRow: { flexDirection: 'row', alignItems: 'center', marginTop: 12 },
   footerNoteText: { fontSize: 11, color: '#6B7280', marginLeft: 6 },
   waveBottom: { position: 'absolute', bottom: 0, left: 0 },
   copyrightText: {

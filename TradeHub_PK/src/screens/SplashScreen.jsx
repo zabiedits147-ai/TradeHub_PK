@@ -6,7 +6,7 @@ import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 const SplashScreen = ({ navigation }) => {
   useEffect(() => {
     const timer = setTimeout(() => {
-      navigation?.replace('OTPLogin');
+      navigation?.replace('MainApp');
     }, 1800);
 
     return () => clearTimeout(timer);

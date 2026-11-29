@@ -1,8 +1,11 @@
 import api from './api';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-export const sendOTP = async (mobileNumber) => {
-  const response = await api.post('/auth/send-otp', { mobileNumber });
+export const sendOTP = async (mobileNumber, extraData = {}) => {
+  const response = await api.post('/auth/send-otp', {
+    mobileNumber,
+    ...extraData,
+  });
   return response.data;
 };
 
@@ -11,8 +14,18 @@ export const verifyOTP = async (mobileNumber, otp) => {
   const { token, user } = response.data;
 
   // Save token + user data locally for persistent login
-  await AsyncStorage.setItem('authToken', token);
-  await AsyncStorage.setItem('userData', JSON.stringify(user));
+  if (token) {
+    await AsyncStorage.setItem('authToken', token);
+    await AsyncStorage.setItem('savedMobileNumber', mobileNumber);
+    await AsyncStorage.setItem('biometricEnabled', 'true');
+  }
+  if (user) {
+    await AsyncStorage.setItem('userData', JSON.stringify(user));
+    await AsyncStorage.setItem('user', JSON.stringify(user));
+    if (user.role) {
+      await AsyncStorage.setItem('userRole', user.role);
+    }
+  }
 
   return response.data;
 };
@@ -22,18 +35,25 @@ export const verifyBusiness = async (shopName, ntnCnic, shopAddress) => {
   const { user } = response.data;
   if (user) {
     await AsyncStorage.setItem('userData', JSON.stringify(user));
+    await AsyncStorage.setItem('user', JSON.stringify(user));
   }
   return response.data;
 };
 
 export const logout = async () => {
-  await AsyncStorage.removeItem('authToken');
-  await AsyncStorage.removeItem('userData');
+  await AsyncStorage.multiRemove(['authToken', 'userData', 'user', 'userRole']);
 };
-export const updateProfile = async (shopName, shopAddress) => {
-  const response = await api.put('/auth/profile', { shopName, shopAddress });
+
+export const updateProfile = async (shopName, shopAddress, role) => {
+  const response = await api.put('/auth/profile', { shopName, shopAddress, role });
   const { user } = response.data;
-  await AsyncStorage.setItem('userData', JSON.stringify(user));
+  if (user) {
+    await AsyncStorage.setItem('userData', JSON.stringify(user));
+    await AsyncStorage.setItem('user', JSON.stringify(user));
+    if (user.role) {
+      await AsyncStorage.setItem('userRole', user.role);
+    }
+  }
   return response.data;
 };
 
@@ -45,6 +65,9 @@ export const requestNumberChange = async (newMobileNumber) => {
 export const confirmNumberChange = async (otp) => {
   const response = await api.post('/auth/change-number/confirm', { otp });
   const { user } = response.data;
-  await AsyncStorage.setItem('userData', JSON.stringify(user));
+  if (user) {
+    await AsyncStorage.setItem('userData', JSON.stringify(user));
+    await AsyncStorage.setItem('user', JSON.stringify(user));
+  }
   return response.data;
 };
