@@ -51,6 +51,12 @@ const ChatScreen = ({ navigation, route }) => {
   }, []);
 
   useEffect(() => {
+    let socketInstance = null;
+    let handleReceive = null;
+    let handleDeleted = null;
+    let handleDelivered = null;
+    let handleSeen = null;
+
     const setup = async () => {
       const userDataStr = await AsyncStorage.getItem('userData');
       const userData = userDataStr ? JSON.parse(userDataStr) : null;
@@ -61,9 +67,9 @@ const ChatScreen = ({ navigation, route }) => {
 
       if (currentUserId) {
         initSocket(currentUserId);
-        const socket = getSocket();
-        socket.off('receiveMessage');
-        socket.on('receiveMessage', (msg) => {
+        socketInstance = getSocket();
+
+        handleReceive = (msg) => {
           const isRelevant =
             (msg.sender === currentUserId && msg.receiver === targetUserId) ||
             (msg.sender === targetUserId && msg.receiver === currentUserId);
@@ -74,25 +80,69 @@ const ChatScreen = ({ navigation, route }) => {
               if (alreadyExists) return prev;
               return [...prev, msg];
             });
-          }
-        });
 
-        socket.off('messageDeleted');
-        socket.on('messageDeleted', ({ messageId, mode }) => {
+            // If incoming message from the person I'm currently chatting with, mark seen immediately
+            if (msg.sender === targetUserId && msg.receiver === currentUserId) {
+              socketInstance?.emit('markSeen', {
+                senderId: targetUserId,
+                receiverId: currentUserId,
+              });
+            }
+          }
+        };
+
+        handleDeleted = ({ messageId, mode }) => {
           if (mode === 'everyone') {
             setMessages((prev) =>
               prev.map((m) =>
-                m._id === messageId ? { ...m, text: 'This message was deleted', isDeletedForEveryone: true } : m
+                m._id === messageId
+                  ? { ...m, text: 'This message was deleted', isDeletedForEveryone: true }
+                  : m
               )
             );
           }
-        });
+        };
+
+        handleDelivered = ({ receiverId }) => {
+          if (receiverId === targetUserId) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.sender === currentUserId && m.status === 'sent'
+                  ? { ...m, status: 'delivered' }
+                  : m
+              )
+            );
+          }
+        };
+
+        handleSeen = ({ byUserId }) => {
+          if (byUserId === targetUserId) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.sender === currentUserId && m.status !== 'seen'
+                  ? { ...m, status: 'seen', isRead: true }
+                  : m
+              )
+            );
+          }
+        };
+
+        socketInstance.on('receiveMessage', handleReceive);
+        socketInstance.on('messageDeleted', handleDeleted);
+        socketInstance.on('messagesDelivered', handleDelivered);
+        socketInstance.on('messagesSeen', handleSeen);
       }
 
       if (targetUserId) {
         try {
           const history = await getConversation(targetUserId);
           setMessages(history);
+          if (currentUserId && socketInstance) {
+            socketInstance.emit('markSeen', {
+              senderId: targetUserId,
+              receiverId: currentUserId,
+            });
+          }
         } catch (error) {
           console.log('Error fetching conversation:', error.message);
         }
@@ -103,11 +153,14 @@ const ChatScreen = ({ navigation, route }) => {
     setup();
 
     return () => {
-      const socket = getSocket();
-      socket?.off('receiveMessage');
-      socket?.off('messageDeleted');
+      if (socketInstance) {
+        if (handleReceive) socketInstance.off('receiveMessage', handleReceive);
+        if (handleDeleted) socketInstance.off('messageDeleted', handleDeleted);
+        if (handleDelivered) socketInstance.off('messagesDelivered', handleDelivered);
+        if (handleSeen) socketInstance.off('messagesSeen', handleSeen);
+      }
     };
-  }, []);
+  }, [otherUserId]);
 
   const handleSend = () => {
     if (!inputText.trim() || !myId || !otherUserId) return;
@@ -143,7 +196,9 @@ const ChatScreen = ({ navigation, route }) => {
       } else {
         setMessages((prev) =>
           prev.map((m) =>
-            m._id === messageId ? { ...m, text: 'This message was deleted', isDeletedForEveryone: true } : m
+            m._id === messageId
+              ? { ...m, text: 'This message was deleted', isDeletedForEveryone: true }
+              : m
           )
         );
       }
@@ -153,6 +208,19 @@ const ChatScreen = ({ navigation, route }) => {
     } finally {
       setDeleting(false);
     }
+  };
+
+  const renderStatusTick = (item) => {
+    if (item.isDeletedForEveryone) return null;
+    const status = item.status || (item.isRead ? 'seen' : 'sent');
+
+    if (status === 'seen') {
+      return <Icon name="check-all" size={14} color="#38BDF8" style={styles.tickIcon} />;
+    }
+    if (status === 'delivered') {
+      return <Icon name="check-all" size={14} color="rgba(255,255,255,0.75)" style={styles.tickIcon} />;
+    }
+    return <Icon name="check" size={14} color="rgba(255,255,255,0.75)" style={styles.tickIcon} />;
   };
 
   const renderMessage = ({ item }) => {
@@ -176,9 +244,12 @@ const ChatScreen = ({ navigation, route }) => {
             )}
             {item.isDeletedForEveryone ? `  ${item.text}` : item.text}
           </Text>
-          <Text style={[styles.bubbleTime, isMe && styles.bubbleTimeMe]}>
-            {new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-          </Text>
+          <View style={styles.metaRow}>
+            <Text style={[styles.bubbleTime, isMe && styles.bubbleTimeMe]}>
+              {new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+            </Text>
+            {isMe && renderStatusTick(item)}
+          </View>
         </View>
       </TouchableOpacity>
     );
@@ -186,7 +257,7 @@ const ChatScreen = ({ navigation, route }) => {
 
   if (loading) {
     return (
-      <SafeAreaView style={[styles.container, styles.centerContent]} edges={['top', 'bottom']}>
+      <SafeAreaView style={[styles.container, styles.centerContent]} edges={['top']}>
         <ActivityIndicator size="large" color={colors.primary} />
       </SafeAreaView>
     );
@@ -195,7 +266,7 @@ const ChatScreen = ({ navigation, route }) => {
   const isMyMessage = deleteTarget && deleteTarget.sender === myId;
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+    <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.topBar}>
         <TouchableOpacity onPress={() => navigation?.goBack()} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
           <Icon name="arrow-left" size={22} color={colors.textPrimary} />
@@ -211,7 +282,7 @@ const ChatScreen = ({ navigation, route }) => {
         <Icon name="dots-vertical" size={20} color={colors.textPrimary} />
       </View>
 
-      <View style={[styles.chatWrapper, { paddingBottom: keyboardHeight }]}>
+      <View style={[styles.chatWrapper, { paddingBottom: Math.max(0, keyboardHeight - 60) }]}>
         <FlatList
           ref={flatListRef}
           data={messages}
@@ -343,8 +414,15 @@ const styles = StyleSheet.create({
   bubbleText: { fontSize: 14, color: colors.textPrimary, lineHeight: 19 },
   bubbleTextMe: { color: colors.textInverse },
   bubbleTextDeleted: { fontStyle: 'italic', opacity: 0.7 },
-  bubbleTime: { fontSize: 10, color: colors.textMuted, marginTop: 4, alignSelf: 'flex-end' },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    marginTop: 4,
+  },
+  bubbleTime: { fontSize: 10, color: colors.textMuted },
   bubbleTimeMe: { color: colors.primaryLight },
+  tickIcon: { marginLeft: 4 },
   inputBar: {
     flexDirection: 'row',
     alignItems: 'flex-end',

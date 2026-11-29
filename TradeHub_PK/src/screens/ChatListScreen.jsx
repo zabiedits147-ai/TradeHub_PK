@@ -15,6 +15,7 @@ import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { colors, spacing, radius, typography, shadow } from '../utils/theme';
 import { getConversationsList } from '../services/chatService';
 import { getAllUsers } from '../services/userService';
+import { initSocket, getSocket } from '../services/socket';
 
 const ChatListScreen = ({ navigation }) => {
   const [isGuest, setIsGuest] = useState(false);
@@ -49,6 +50,34 @@ const ChatListScreen = ({ navigation }) => {
   useFocusEffect(
     useCallback(() => {
       fetchData();
+
+      let socketInstance = null;
+      const handleLiveUpdate = () => {
+        fetchData();
+      };
+
+      const bindSocket = async () => {
+        const raw = await AsyncStorage.getItem('userData');
+        const user = raw ? JSON.parse(raw) : null;
+        const myId = user?.id || user?._id;
+        if (!myId) return;
+
+        initSocket(myId);
+        socketInstance = getSocket();
+        socketInstance.on('receiveMessage', handleLiveUpdate);
+        socketInstance.on('messageDeleted', handleLiveUpdate);
+        socketInstance.on('messagesSeen', handleLiveUpdate);
+      };
+
+      bindSocket();
+
+      return () => {
+        if (socketInstance) {
+          socketInstance.off('receiveMessage', handleLiveUpdate);
+          socketInstance.off('messageDeleted', handleLiveUpdate);
+          socketInstance.off('messagesSeen', handleLiveUpdate);
+        }
+      };
     }, [fetchData])
   );
 
@@ -70,26 +99,39 @@ const ChatListScreen = ({ navigation }) => {
     );
   };
 
-  const renderConversation = ({ item }) => (
-    <TouchableOpacity
-      style={styles.row}
-      activeOpacity={0.7}
-      onPress={() => openChat(item.contactId, item.shopName || item.mobileNumber)}
-    >
-      <View style={styles.avatarBox}>
-        <Icon name="account" size={20} color={colors.textInverse} />
-      </View>
-      <View style={styles.rowInfo}>
-        <Text style={styles.rowName}>{item.shopName || item.mobileNumber}</Text>
-        <Text style={styles.rowLastMsg} numberOfLines={1}>
-          {item.lastMessage}
-        </Text>
-      </View>
-      <Text style={styles.rowTime}>
-        {new Date(item.lastMessageTime).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}
-      </Text>
-    </TouchableOpacity>
-  );
+  const renderConversation = ({ item }) => {
+    const hasUnread = (item.unreadCount || 0) > 0;
+    return (
+      <TouchableOpacity
+        style={styles.row}
+        activeOpacity={0.7}
+        onPress={() => openChat(item.contactId, item.shopName || item.mobileNumber)}
+      >
+        <View style={styles.avatarBox}>
+          <Icon name="account" size={20} color={colors.textInverse} />
+        </View>
+        <View style={styles.rowInfo}>
+          <Text style={styles.rowName}>{item.shopName || item.mobileNumber}</Text>
+          <Text
+            style={[styles.rowLastMsg, hasUnread && styles.rowLastMsgUnread]}
+            numberOfLines={1}
+          >
+            {item.lastMessage}
+          </Text>
+        </View>
+        <View style={styles.rowMeta}>
+          <Text style={[styles.rowTime, hasUnread && styles.rowTimeUnread]}>
+            {new Date(item.lastMessageTime).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}
+          </Text>
+          {hasUnread && (
+            <View style={styles.unreadBadge}>
+              <Text style={styles.unreadBadgeText}>{item.unreadCount}</Text>
+            </View>
+          )}
+        </View>
+      </TouchableOpacity>
+    );
+  };
 
   const renderContact = ({ item }) => (
     <TouchableOpacity
@@ -223,7 +265,25 @@ const styles = StyleSheet.create({
   rowInfo: { flex: 1, marginLeft: spacing.md },
   rowName: { ...typography.bodyBold, fontSize: 14, color: colors.textPrimary },
   rowLastMsg: { ...typography.caption, color: colors.textSecondary, marginTop: 2 },
+  rowLastMsgUnread: { fontWeight: '700', color: colors.textPrimary },
+  rowMeta: { alignItems: 'flex-end', marginLeft: spacing.sm },
   rowTime: { ...typography.small, color: colors.textMuted },
+  rowTimeUnread: { color: colors.primary, fontWeight: '700' },
+  unreadBadge: {
+    marginTop: 5,
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 6,
+  },
+  unreadBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
+  },
   emptyState: { alignItems: 'center', justifyContent: 'center', marginTop: 60 },
   emptyText: { ...typography.caption, color: colors.textMuted, marginTop: spacing.sm },
   emptyLink: { ...typography.captionBold, color: colors.primary, marginTop: spacing.md },

@@ -1,11 +1,26 @@
-import React, { useState, useCallback, createContext, useContext } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
-import { NavigationContainer, useFocusEffect, CommonActions } from '@react-navigation/native';
+import React, { useState, useEffect, useRef, useCallback, createContext, useContext } from 'react';
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  ScrollView,
+  Animated,
+  Platform,
+  StatusBar,
+} from 'react-native';
+import {
+  NavigationContainer,
+  useFocusEffect,
+  CommonActions,
+  createNavigationContainerRef,
+} from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import { initSocket, getSocket } from '../services/socket';
 
 import SettingsScreen from '../screens/SettingsScreen';
 import EditProfileScreen from '../screens/EditProfileScreen';
@@ -34,6 +49,8 @@ const DashboardStack = createNativeStackNavigator();
 const BiddingStack = createNativeStackNavigator();
 const ChatStack = createNativeStackNavigator();
 const AccountStack = createNativeStackNavigator();
+
+const navRef = createNavigationContainerRef();
 
 const RoleContext = createContext({
   activeView: 'buyer',
@@ -97,7 +114,6 @@ const AccountHomeScreen = ({ navigation }) => {
           if (parsed.role === 'wholesaler') {
             setActiveView(savedView || 'seller');
           } else {
-            // Buyers are always locked to Buyer View
             setActiveView('buyer');
             await AsyncStorage.setItem('activeView', 'buyer');
           }
@@ -113,7 +129,6 @@ const AccountHomeScreen = ({ navigation }) => {
     }, [setActiveView])
   );
 
-  // Only Sellers (wholesalers) can switch between Seller View and Buyer View
   const handleSwitchView = async (viewMode) => {
     if (!user || user.role !== 'wholesaler') return;
     setActiveView(viewMode);
@@ -187,7 +202,6 @@ const AccountHomeScreen = ({ navigation }) => {
           </View>
         </View>
 
-        {/* Workspace Switcher: Shown ONLY for Seller accounts */}
         {isSellerAccount && (
           <>
             <Text style={accStyles.sectionLabel}>Active Workspace Mode</Text>
@@ -331,24 +345,220 @@ const MainTabNavigator = () => {
 };
 
 const AppNavigator = () => {
+  const [banner, setBanner] = useState(null);
+  const slideAnim = useRef(new Animated.Value(-130)).current;
+  const hideTimerRef = useRef(null);
+
+  const hideBanner = useCallback(() => {
+    if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+    Animated.timing(slideAnim, {
+      toValue: -130,
+      duration: 220,
+      useNativeDriver: true,
+    }).start(() => setBanner(null));
+  }, [slideAnim]);
+
+  const showBanner = useCallback(
+    (payload) => {
+      setBanner(payload);
+      if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+      Animated.spring(slideAnim, {
+        toValue: 0,
+        useNativeDriver: true,
+        tension: 70,
+        friction: 10,
+      }).start();
+
+      hideTimerRef.current = setTimeout(() => {
+        hideBanner();
+      }, 4200);
+    },
+    [slideAnim, hideBanner]
+  );
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const bindGlobalNotification = async () => {
+      const raw = await AsyncStorage.getItem('userData');
+      const user = raw ? JSON.parse(raw) : null;
+      const myId = user?.id || user?._id;
+      if (!myId || !isMounted) return;
+
+      const socket = initSocket(myId);
+      socket.off('globalNewMessage');
+      socket.on('receiveMessage', async (msg) => {
+        // Only show banner for incoming messages sent TO me
+        if (msg.receiver !== myId || msg.sender === myId) return;
+
+        // Check if notifications are enabled in Settings
+        const notifSetting = await AsyncStorage.getItem('notificationsEnabled');
+        if (notifSetting === 'false') return;
+
+        // Check if user is already viewing this exact sender's ChatConversation
+        if (navRef.isReady()) {
+          const currentRoute = navRef.getCurrentRoute();
+          if (
+            currentRoute?.name === 'ChatConversation' &&
+            currentRoute?.params?.otherUserId === msg.sender
+          ) {
+            return;
+          }
+        }
+
+        showBanner({
+          senderId: msg.sender,
+          senderName: msg.senderName || 'New Message',
+          text: msg.text,
+        });
+      });
+    };
+
+    bindGlobalNotification();
+    const interval = setInterval(bindGlobalNotification, 4000);
+
+    return () => {
+      isMounted = false;
+      clearInterval(interval);
+    };
+  }, [showBanner]);
+
+  const handleBannerPress = () => {
+    if (!banner) return;
+    const target = { ...banner };
+    hideBanner();
+    if (navRef.isReady()) {
+      navRef.navigate('MainApp', {
+        screen: 'Chat',
+        params: {
+          screen: 'ChatConversation',
+          params: {
+            otherUserId: target.senderId,
+            name: target.senderName,
+          },
+        },
+      });
+    }
+  };
+
   return (
-    <NavigationContainer>
-      <RootStack.Navigator
-        initialRouteName="Splash"
-        screenOptions={{ headerShown: false }}
-      >
-        <RootStack.Screen name="Splash" component={SplashScreen} />
-        <RootStack.Screen name="OTPLogin" component={OTPLoginScreen} />
-        <RootStack.Screen name="VerifyOTP" component={VerifyOTPScreen} />
-        <RootStack.Screen
-          name="VerifyBusiness"
-          component={VerifyBusinessScreen}
-        />
-        <RootStack.Screen name="MainApp" component={MainTabNavigator} />
-      </RootStack.Navigator>
-    </NavigationContainer>
+    <View style={{ flex: 1 }}>
+      <NavigationContainer ref={navRef}>
+        <RootStack.Navigator
+          initialRouteName="Splash"
+          screenOptions={{ headerShown: false }}
+        >
+          <RootStack.Screen name="Splash" component={SplashScreen} />
+          <RootStack.Screen name="OTPLogin" component={OTPLoginScreen} />
+          <RootStack.Screen name="VerifyOTP" component={VerifyOTPScreen} />
+          <RootStack.Screen
+            name="VerifyBusiness"
+            component={VerifyBusinessScreen}
+          />
+          <RootStack.Screen name="MainApp" component={MainTabNavigator} />
+        </RootStack.Navigator>
+      </NavigationContainer>
+
+      {banner && (
+        <Animated.View
+          style={[
+            notifStyles.bannerWrap,
+            { transform: [{ translateY: slideAnim }] },
+          ]}
+        >
+          <TouchableOpacity
+            style={notifStyles.bannerCard}
+            activeOpacity={0.92}
+            onPress={handleBannerPress}
+          >
+            <View style={notifStyles.iconCircle}>
+              <Icon name="whatsapp" size={20} color="#FFFFFF" />
+            </View>
+            <View style={notifStyles.textCol}>
+              <View style={notifStyles.headerRow}>
+                <Text style={notifStyles.appLabel}>TradeHub PK • now</Text>
+              </View>
+              <Text style={notifStyles.senderText} numberOfLines={1}>
+                {banner.senderName}
+              </Text>
+              <Text style={notifStyles.msgText} numberOfLines={1}>
+                {banner.text}
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={hideBanner}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              style={notifStyles.closeBtn}
+            >
+              <Icon name="close" size={16} color="#9CA3AF" />
+            </TouchableOpacity>
+          </TouchableOpacity>
+        </Animated.View>
+      )}
+    </View>
   );
 };
+
+const notifStyles = StyleSheet.create({
+  bannerWrap: {
+    position: 'absolute',
+    top: Platform.OS === 'android' ? (StatusBar.currentHeight || 24) + 8 : 48,
+    left: 12,
+    right: 12,
+    zIndex: 9999,
+  },
+  bannerCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderLeftWidth: 4,
+    borderLeftColor: '#1B7A4A',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.16,
+    shadowRadius: 12,
+    elevation: 10,
+  },
+  iconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#1B7A4A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 11,
+  },
+  textCol: {
+    flex: 1,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 1,
+  },
+  appLabel: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#1B7A4A',
+  },
+  senderText: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: '#111827',
+  },
+  msgText: {
+    fontSize: 12.5,
+    color: '#4B5563',
+    marginTop: 1,
+  },
+  closeBtn: {
+    padding: 4,
+    marginLeft: 6,
+  },
+});
 
 const accStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F7F9F8' },

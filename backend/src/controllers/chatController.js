@@ -8,7 +8,18 @@ exports.getConversation = async (req, res) => {
     const myId = req.user.id;
     const { otherUserId } = req.params;
 
-   const messages = await Message.find({
+    // Mark incoming unread messages as 'seen' ONLY when opening the specific conversation
+    const updated = await Message.updateMany(
+      { sender: otherUserId, receiver: myId, status: { $ne: 'seen' } },
+      { $set: { status: 'seen', isRead: true } }
+    );
+
+    if (updated.modifiedCount > 0) {
+      const io = req.app.get('io');
+      io?.to(`user_${otherUserId}`).emit('messagesSeen', { byUserId: myId });
+    }
+
+    const messages = await Message.find({
       $or: [
         { sender: myId, receiver: otherUserId },
         { sender: otherUserId, receiver: myId },
@@ -23,13 +34,18 @@ exports.getConversation = async (req, res) => {
 };
 
 // @route  GET /api/chat
-// @desc   Get list of all conversations (last message with each contact)
+// @desc   Get list of all conversations (last message + unread count with each contact)
 exports.getConversationsList = async (req, res) => {
   try {
     const myId = new mongoose.Types.ObjectId(req.user.id);
 
     const conversations = await Message.aggregate([
-      { $match: { $or: [{ sender: myId }, { receiver: myId }] } },
+      {
+        $match: {
+          $or: [{ sender: myId }, { receiver: myId }],
+          deletedFor: { $ne: myId },
+        },
+      },
       { $sort: { createdAt: -1 } },
       {
         $group: {
@@ -38,6 +54,20 @@ exports.getConversationsList = async (req, res) => {
           },
           lastMessage: { $first: '$text' },
           lastMessageTime: { $first: '$createdAt' },
+          unreadCount: {
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    { $eq: ['$receiver', myId] },
+                    { $ne: ['$status', 'seen'] },
+                  ],
+                },
+                1,
+                0,
+              ],
+            },
+          },
         },
       },
       {
@@ -56,6 +86,7 @@ exports.getConversationsList = async (req, res) => {
           mobileNumber: '$contact.mobileNumber',
           lastMessage: 1,
           lastMessageTime: 1,
+          unreadCount: 1,
         },
       },
       { $sort: { lastMessageTime: -1 } },
@@ -76,7 +107,6 @@ exports.sendMessage = async (req, res) => {
 
     const message = await Message.create({ sender: senderId, receiver: receiverId, text });
 
-    // Emit via Socket.io for real-time delivery
     const io = req.app.get('io');
     io.to(`user_${receiverId}`).emit('receiveMessage', message);
 
@@ -85,6 +115,7 @@ exports.sendMessage = async (req, res) => {
     res.status(500).json({ message: 'Server error', error: error.message });
   }
 };
+
 // @route  DELETE /api/chat/message/:messageId
 // @desc   Delete a message — mode: 'me' (hide for me only) or 'everyone' (sender only, visible to both as deleted)
 exports.deleteMessage = async (req, res) => {

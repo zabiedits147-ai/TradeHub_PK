@@ -16,9 +16,14 @@ const messageSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
- isRead: {
+    isRead: {
       type: Boolean,
       default: false,
+    },
+    status: {
+      type: String,
+      enum: ['sent', 'delivered', 'seen'],
+      default: 'sent',
     },
     deletedFor: [
       {
@@ -33,6 +38,7 @@ const messageSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
 // Index for fast conversation lookups
 messageSchema.index({ sender: 1, receiver: 1, createdAt: -1 });
 
